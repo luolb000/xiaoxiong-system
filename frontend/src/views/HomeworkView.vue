@@ -1,0 +1,1033 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElImageViewer, ElMessage, ElMessageBox } from 'element-plus'
+import api, { buildApiUrl } from '../lib/api'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+
+const loading = ref(false)
+const students = ref([])
+const draggingImage = ref(null)
+const hoverPlanId = ref(null)
+const savingGroupKey = ref(null)
+const completingGroupKey = ref(null)
+const gradingSubmissionId = ref(null)
+
+const today = new Date().toISOString().split('T')[0]
+
+const filters = reactive({
+  user_id: null,
+  date: today,
+})
+
+const dashboard = ref({
+  source: 'fallback',
+  summary: {},
+  assignmentBooks: [],
+  pendingConfirmations: [],
+  plans: [],
+  submissions: [],
+  groups: [],
+  wrongQuestions: [],
+})
+
+const groupTitleDrafts = reactive({})
+const imageViewer = reactive({
+  visible: false,
+  images: [],
+  index: 0,
+})
+
+const isParent = computed(() => auth.user?.role === 'parent' || auth.user?.role === 'admin')
+const isTodaySelected = computed(() => filters.date === today)
+
+const pageSummary = computed(() => ({
+  assignmentBookCount: dashboard.value.assignmentBooks.length,
+  pendingCount: dashboard.value.pendingConfirmations.length,
+  planCount: dashboard.value.groups.reduce((count, group) => count + (group.plan_count || 0), 0),
+  completedCount: dashboard.value.submissions.length,
+  gradedCount: dashboard.value.submissions.filter((item) => item.grading_status === 'graded' || item.grading_status === 'reviewed').length,
+  wrongQuestionCount: dashboard.value.wrongQuestions.length,
+}))
+
+const studentSummary = computed(() => ({
+  assignmentBookCount: dashboard.value.assignmentBooks.length,
+  uploadCount: dashboard.value.submissions.length,
+  gradedCount: dashboard.value.submissions.filter((item) => item.grading_status === 'graded' || item.grading_status === 'reviewed').length,
+}))
+
+const normalizeImageUrl = (value) => {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  if (/^(https?:)?\/\//i.test(raw) || raw.startsWith('data:') || raw.startsWith('/api/')) {
+    return raw
+  }
+  return buildApiUrl(`/media?path=${encodeURIComponent(raw)}`)
+}
+
+const toArray = (value) => (Array.isArray(value) ? value : [])
+
+const safeString = (value, fallback = '') => {
+  const text = String(value || '').trim()
+  return text || fallback
+}
+
+const buildGroupFallbackKey = (group = {}) => {
+  const date = safeString(group.date || filters.date, 'unknown-date')
+  const subject = safeString(group.subject || 'general', 'general')
+  const title = safeString(group.title || group.plan_title || '', 'untitled')
+  const content = safeString(group.content || group.plan_content || '', 'no-content')
+  return [date, subject, title, content.slice(0, 40)].join('|')
+}
+
+const normalizeGroupItem = (item = {}) => ({
+  ...item,
+  image_url: normalizeImageUrl(item.image_url),
+})
+
+const normalizeAssignmentBook = (item = {}) => ({
+  ...item,
+  image_urls: toArray(item.image_urls).map(normalizeImageUrl).filter(Boolean),
+  linked_plans: toArray(item.linked_plans).map((plan) => ({ ...plan })),
+  recognized_subjects: toArray(item.recognized_subjects).map((subject) => ({
+    ...subject,
+    items: toArray(subject.items).map((value) => safeString(value)).filter(Boolean),
+  })),
+})
+
+const normalizeGroup = (group = {}) => {
+  const plans = toArray(group.plans).map((plan) => ({ ...plan }))
+  const submissions = toArray(group.submissions).map((submission) => ({
+    ...submission,
+    image_items: toArray(submission.image_items).map(normalizeGroupItem),
+    image_urls: toArray(submission.image_urls).map(normalizeImageUrl).filter(Boolean),
+  }))
+  const imageItems = toArray(group.image_items).map(normalizeGroupItem)
+  const groupKey = group.group_key || buildGroupFallbackKey(group)
+
+  return {
+    ...group,
+    group_key: groupKey,
+    plans,
+    submissions,
+    image_items: imageItems,
+    plan_ids: toArray(group.plan_ids).length ? toArray(group.plan_ids) : plans.map((plan) => plan.id),
+    submission_ids: toArray(group.submission_ids).length ? toArray(group.submission_ids) : submissions.map((submission) => submission.id),
+    image_count: Number.isInteger(group.image_count) ? group.image_count : imageItems.length,
+    plan_count: Number.isInteger(group.plan_count) ? group.plan_count : plans.length,
+    submission_count: Number.isInteger(group.submission_count) ? group.submission_count : submissions.length,
+  }
+}
+
+const mergeGroups = (groups = []) => {
+  const map = new Map()
+
+  for (const rawGroup of groups) {
+    const group = normalizeGroup(rawGroup)
+    const current = map.get(group.group_key)
+    if (!current) {
+      map.set(group.group_key, group)
+      continue
+    }
+
+    const planMap = new Map(current.plans.map((plan) => [plan.id, plan]))
+    group.plans.forEach((plan) => planMap.set(plan.id, plan))
+
+    const submissionMap = new Map(current.submissions.map((submission) => [submission.id, submission]))
+    group.submissions.forEach((submission) => submissionMap.set(submission.id, submission))
+
+    const imageMap = new Map(
+      current.image_items.map((image) => [
+        `${image.submission_id || 'x'}-${image.image_index ?? 'x'}-${image.plan_id || 'x'}-${image.image_url || ''}`,
+        image,
+      ])
+    )
+    group.image_items.forEach((image) => {
+      imageMap.set(
+        `${image.submission_id || 'x'}-${image.image_index ?? 'x'}-${image.plan_id || 'x'}-${image.image_url || ''}`,
+        image
+      )
+    })
+
+    map.set(group.group_key, {
+      ...current,
+      ...group,
+      plans: Array.from(planMap.values()).sort((a, b) => Number(a.id) - Number(b.id)),
+      submissions: Array.from(submissionMap.values()).sort((a, b) => Number(b.id) - Number(a.id)),
+      image_items: Array.from(imageMap.values()).sort((a, b) => Number(a.image_index || 0) - Number(b.image_index || 0)),
+      plan_ids: Array.from(new Set([...(current.plan_ids || []), ...(group.plan_ids || [])])),
+      submission_ids: Array.from(new Set([...(current.submission_ids || []), ...(group.submission_ids || [])])),
+    })
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if ((a.subject || '') !== (b.subject || '')) {
+      return String(a.subject || '').localeCompare(String(b.subject || ''))
+    }
+    return String(a.title || a.plan_title || '').localeCompare(String(b.title || b.plan_title || ''))
+  })
+}
+
+const formatPlanStatus = (value) =>
+  ({
+    pending: '待确认',
+    confirmed: '已确认',
+    completed: '已完成',
+  }[value] || value || '待确认')
+
+const formatSubmissionStatus = (item = {}) => {
+  if (item.grading_status === 'graded') return '已批改'
+  if (item.grading_status === 'reviewed') return '家长已复核'
+  if (item.completion_status === 'completed' && item.grading_status === 'pending') return '已完成，未批改'
+  if (item.completion_status === 'completed') return '已完成'
+  if (item.completion_status === 'pending') return '待确认'
+  return '待确认'
+}
+
+const submissionStatusTone = (item = {}) => {
+  if (item.grading_status === 'graded' || item.grading_status === 'reviewed') return 'success'
+  if (item.completion_status === 'completed') return 'info'
+  return 'warning'
+}
+
+const submissionStatusHint = (item = {}) => {
+  if (item.grading_status === 'graded') return 'AI 已批改完成'
+  if (item.grading_status === 'reviewed') return '家长已复核'
+  if (item.completion_status === 'completed') return '目前只做完成登记，后续可再批改'
+  return '等待家长确认'
+}
+
+const groupStatusTone = (group = {}) => {
+  if (group.status === 'completed') return 'success'
+  if (group.status === 'confirmed') return 'warning'
+  return 'info'
+}
+
+const groupStatusText = (group = {}) => formatPlanStatus(group.status)
+
+const groupTitle = (group = {}) => safeString(group.title || group.plan_title || group.subject || '未命名作业', '未命名作业')
+
+const groupSubtitle = (group = {}) => {
+  const subject = safeString(group.subject || 'general', 'general')
+  const countText = `${group.plan_count || 0} 项作业 · ${group.image_count || 0} 张图片`
+  return `${subject} 路 ${countText}`
+}
+
+const groupContent = (group = {}) => safeString(group.content || group.plan_content || '', '暂无作业说明')
+
+const groupImages = (group = {}) => toArray(group.image_items).map(normalizeGroupItem)
+const previewImages = (group = {}) => groupImages(group).map((image) => image.image_url).filter(Boolean)
+const assignmentBooks = computed(() =>
+  toArray(dashboard.value.assignmentBooks)
+    .map(normalizeAssignmentBook)
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+)
+const gradedSubmissions = computed(() =>
+  toArray(dashboard.value.submissions).filter((item) => item.grading_status === 'graded' || item.grading_status === 'reviewed')
+)
+
+const groupPrimaryPlan = (group = {}) => toArray(group.plans)[0] || null
+
+const groupDate = (group = {}) => safeString(group.date || filters.date, filters.date)
+
+const homeworkGroups = computed(() => mergeGroups(dashboard.value.groups || []))
+
+const normalizedManagementPayload = (payload = {}) => {
+  const groups = mergeGroups(payload.groups || payload.homework_groups || [])
+  return {
+    source: 'management',
+    summary: payload.summary || payload.overview || {},
+    assignmentBooks: payload.assignment_books || payload.assignmentBooks || payload.assignment_images || [],
+    pendingConfirmations: payload.pending_confirmations || payload.pendingConfirmations || payload.awaiting_confirmation || [],
+    plans: payload.plans || payload.today_plans || payload.daily_plans || [],
+    submissions: payload.submissions || payload.completed_homework || payload.records || [],
+    groups,
+    wrongQuestions: payload.wrong_questions || payload.ai_wrong_questions || [],
+  }
+}
+
+const loadStudents = async () => {
+  if (!isParent.value) return
+  const { data } = await api.get('/auth/students')
+  students.value = data.data.students || []
+  if (!filters.user_id && students.value.length) {
+    filters.user_id = students.value[0].id
+  }
+}
+
+const syncGroupDrafts = (groups = []) => {
+  for (const group of groups) {
+    if (!group.plans.length) continue
+    groupTitleDrafts[group.group_key] = groupTitle(group)
+  }
+}
+
+const fetchFallbackData = async () => {
+  const requestParams = { date: filters.date }
+  if (isParent.value && filters.user_id) {
+    requestParams.user_id = filters.user_id
+  }
+
+  const [plansRes, submissionsRes, wrongRes] = await Promise.all([
+    api.get('/homework-ai/plans', { params: requestParams }),
+    api.get('/homework-ai/submissions', { params: requestParams }),
+    api.get('/wrong-questions', { params: isParent.value ? { user_id: filters.user_id } : {} }),
+  ])
+
+  const mergedGroups = mergeGroups([
+    ...(plansRes?.data?.data?.groups || []),
+    ...(submissionsRes?.data?.data?.groups || []),
+  ])
+
+  dashboard.value = {
+    source: 'fallback',
+    summary: {
+      management_date: filters.date,
+      student_total_points: null,
+    },
+    assignmentBooks: plansRes?.data?.data?.assignment_books || [],
+    pendingConfirmations: [],
+    plans: plansRes?.data?.data?.plans || [],
+    submissions: submissionsRes?.data?.data?.submissions || [],
+    groups: mergedGroups,
+    wrongQuestions: wrongRes?.data?.data?.questions || [],
+  }
+  syncGroupDrafts(mergedGroups)
+}
+
+const loadDashboard = async () => {
+  if (isParent.value && !filters.user_id) {
+    return
+  }
+
+  loading.value = true
+  try {
+    if (!isParent.value) {
+      await fetchFallbackData()
+      return
+    }
+
+    const params = { date: filters.date }
+    if (filters.user_id) {
+      params.user_id = filters.user_id
+    }
+
+    try {
+      const { data } = await api.get('/homework-ai/management', { params })
+      const normalized = normalizedManagementPayload(data.data || {})
+      dashboard.value = normalized
+      syncGroupDrafts(normalized.groups)
+    } catch (error) {
+      const status = error?.response?.status
+      if (status && status !== 404) {
+        throw error
+      }
+      await fetchFallbackData()
+    }
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '加载作业管理失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+const saveGroupTitle = async (group) => {
+  const primaryPlan = groupPrimaryPlan(group)
+  if (!primaryPlan) {
+    ElMessage.info('这组作业暂时没有可编辑的计划项')
+    return
+  }
+
+  const title = safeString(groupTitleDrafts[group.group_key], '')
+  if (!title) {
+    ElMessage.warning('请输入作业名称')
+    return
+  }
+
+  savingGroupKey.value = group.group_key
+  try {
+    await api.patch(`/homework-ai/plans/${primaryPlan.id}`, {
+      title,
+      content: primaryPlan.content || '',
+    })
+    ElMessage.success('作业名称已更新')
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '更新作业名称失败')
+  } finally {
+    savingGroupKey.value = null
+  }
+}
+
+const markGroupCompleted = async (group) => {
+  const primaryPlan = groupPrimaryPlan(group)
+  if (!primaryPlan) {
+    ElMessage.info('这组作业暂时没有可手动完成的计划项')
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm('确认把这组作业标记为已完成吗？', '手动完成作业', {
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch (_) {
+    return
+  }
+
+  completingGroupKey.value = group.group_key
+  try {
+    await api.post(`/homework-ai/plans/${primaryPlan.id}/complete`, {
+      note: '家长手动标记完成',
+    })
+    ElMessage.success('已标记完成')
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '手动完成失败')
+  } finally {
+    completingGroupKey.value = null
+  }
+}
+
+const bindImageToPlan = async (group, plan, image) => {
+  if (!image || !plan) return
+  if (!image.submission_id && !image.submissionId) {
+    ElMessage.warning('当前图片缺少可绑定的提交记录')
+    return
+  }
+
+  try {
+    await api.post(`/homework-ai/submissions/${image.submission_id}/attach-images`, {
+      plan_id: plan.id,
+      image_indices: [image.image_index],
+    })
+    ElMessage.success('已归类到对应作业项')
+    draggingImage.value = null
+    hoverPlanId.value = null
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '归类失败')
+  }
+}
+
+const startDragImage = (image) => {
+  draggingImage.value = image
+}
+
+const endDragImage = () => {
+  draggingImage.value = null
+  hoverPlanId.value = null
+}
+
+const openImagePreview = (group, index = 0) => {
+  const images = previewImages(group)
+  if (!images.length) return
+  imageViewer.images = images
+  imageViewer.index = Math.max(0, Math.min(index, images.length - 1))
+  imageViewer.visible = true
+}
+
+const openImageUrls = (images = [], index = 0) => {
+  const normalized = toArray(images)
+    .map((item) => (typeof item === 'string' ? normalizeImageUrl(item) : normalizeImageUrl(item?.image_url)))
+    .filter(Boolean)
+  if (!normalized.length) return
+  imageViewer.images = normalized
+  imageViewer.index = Math.max(0, Math.min(index, normalized.length - 1))
+  imageViewer.visible = true
+}
+
+const closeImagePreview = () => {
+  imageViewer.visible = false
+  imageViewer.images = []
+  imageViewer.index = 0
+}
+
+const dropImageOnPlan = async (group, plan) => {
+  if (!draggingImage.value) return
+  await bindImageToPlan(group, plan, draggingImage.value)
+}
+
+const clickPlanForPickedImage = async (group, plan) => {
+  if (!draggingImage.value) return
+  await bindImageToPlan(group, plan, draggingImage.value)
+}
+
+const formatDateTime = (value) => safeString(value, '-').replace('T', ' ').slice(0, 19)
+
+const submissionGradingResult = (submission = {}) => submission?.parsed_result?.grading_result || null
+
+const submissionGradeSummary = (submission = {}) => submissionGradingResult(submission)?.grading || null
+
+const submissionWrongQuestions = (submission = {}) => toArray(submissionGradingResult(submission)?.wrong_questions)
+
+const submissionWrongQuestionCount = (submission = {}) => {
+  const generatedIds = toArray(submission?.parsed_result?.generated_wrong_question_ids)
+  if (generatedIds.length) return generatedIds.length
+  return submissionWrongQuestions(submission).length
+}
+
+const gradeSubmission = async (submission) => {
+  if (!submission?.id) return
+  gradingSubmissionId.value = submission.id
+  try {
+    await api.post(`/homework-ai/submissions/${submission.id}/grade`, {
+      note: '家长从作业管理页发起 AI 批改',
+      grant_reward: !(submission.grading_status === 'graded' || submission.grading_status === 'reviewed'),
+    })
+    ElMessage.success('AI 批改完成')
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || 'AI 批改失败')
+  } finally {
+    gradingSubmissionId.value = null
+  }
+}
+
+const planContent = (plan) => plan.content || plan.assignment_content || plan.description || '暂无作业说明'
+
+onMounted(async () => {
+  if (isParent.value) {
+    await loadStudents()
+  }
+  await loadDashboard()
+})
+</script>
+
+<template>
+  <div class="page-stack homework-page" v-loading="loading">
+    <div class="management-hero" :class="{ 'student-hero': !isParent }">
+      <div>
+        <div class="management-hero__eyebrow">{{ isParent ? '作业管理' : '作业进度' }}</div>
+        <h2 class="management-hero__title">
+          {{ isParent ? '把今日作业、完成作业、AI 批改和错题收在同一页里' : '查看今天识别到的作业和已经上传的完成情况' }}
+        </h2>
+        <p class="management-hero__copy">
+          {{ isParent
+            ? '家长可以在这里按日期查看今日作业图、拖拽图片归类到具体作业项，手动改名、手动完成并发起 AI 批改。'
+            : '学生端可以查看当天识别到的今日作业图、完成作业上传记录，以及已经生成的 AI 批改结果。' }}
+        </p>
+      </div>
+
+      <div class="management-hero__stats">
+        <div class="hero-chip">
+          <span>{{ isParent ? '待确认' : '今日作业图' }}</span>
+          <strong>{{ isParent ? pageSummary.pendingCount : studentSummary.assignmentBookCount }}</strong>
+        </div>
+        <div class="hero-chip">
+          <span>{{ isParent ? '作业分组' : 'AI 批改' }}</span>
+          <strong>{{ isParent ? pageSummary.planCount : studentSummary.gradedCount }}</strong>
+        </div>
+      </div>
+    </div>
+
+    <el-card class="review-panel">
+      <template #header>{{ isParent ? '筛选' : '日期' }}</template>
+      <el-form inline class="filter-bar">
+        <el-form-item v-if="isParent" label="学生">
+          <el-select v-model="filters.user_id" placeholder="选择学生" style="width: 180px">
+            <el-option
+              v-for="student in students"
+              :key="student.id"
+              :label="student.nickname || student.username"
+              :value="student.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="日期">
+          <el-date-picker
+            v-model="filters.date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            style="width: 180px"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button @click="loadDashboard">刷新</el-button>
+        </el-form-item>
+        <el-form-item v-if="!isTodaySelected">
+          <el-tag type="info">
+            {{ isParent ? '当前查看历史日期，仅查看，不影响当天提交状态' : '当前查看历史日期' }}
+          </el-tag>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <template v-if="isParent">
+      <el-row :gutter="16">
+        <el-col :xs="12" :sm="12" :lg="6">
+          <el-card class="summary-card">
+            <div class="metric-label">今日作业图</div>
+            <div class="metric-value">{{ pageSummary.assignmentBookCount }}</div>
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="12" :lg="6">
+          <el-card class="summary-card">
+            <div class="metric-label">待确认</div>
+            <div class="metric-value">{{ pageSummary.pendingCount }}</div>
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="12" :lg="6">
+          <el-card class="summary-card">
+            <div class="metric-label">AI 批改</div>
+            <div class="metric-value">{{ pageSummary.gradedCount }}</div>
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="12" :lg="6">
+          <el-card class="summary-card">
+            <div class="metric-label">AI 错题</div>
+            <div class="metric-value">{{ pageSummary.wrongQuestionCount }}</div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-row :gutter="16" class="management-dual-pane">
+        <el-col :xs="24" :lg="14">
+          <el-card class="management-section">
+            <template #header>
+              <div class="section-head">
+                <div>
+                  <div class="section-title">今天的作业图</div>
+                  <div class="section-subtitle">保留当天上传的原始作业本图片，方便和待确认作业并排查看。</div>
+                </div>
+              </div>
+            </template>
+
+            <el-empty v-if="!assignmentBooks.length" description="今天还没有识别到作业图" />
+            <div v-else class="assignment-book-stack">
+              <el-card
+                v-for="(book, index) in assignmentBooks"
+                :key="book.submission_id || index"
+                shadow="never"
+                class="assignment-book-card"
+              >
+                <div class="assignment-book-card__header">
+                  <div>
+                    <div class="assignment-book-card__title">{{ book.title || `今日作业图 ${index + 1}` }}</div>
+                    <div class="assignment-book-card__meta">{{ book.student_name || '小熊' }} · {{ formatDateTime(book.created_at) }}</div>
+                  </div>
+                  <el-tag :type="book.confirmed ? 'success' : 'warning'">{{ book.status_label || (book.confirmed ? '已入今日作业' : '待确认') }}</el-tag>
+                </div>
+
+                <div v-if="book.linked_plans?.length" class="assignment-book-card__tags">
+                  <el-tag v-for="plan in book.linked_plans" :key="`${book.submission_id}-${plan.id}`" size="small" effect="plain">
+                    {{ plan.subject_label || plan.subject || '综合' }} · {{ plan.title || '未命名作业' }}
+                  </el-tag>
+                </div>
+                <div v-else-if="book.recognized_subjects?.length" class="assignment-book-card__tags">
+                  <el-tag v-for="subject in book.recognized_subjects" :key="`${book.submission_id}-${subject.subject}`" size="small" type="info" effect="plain">
+                    {{ subject.subject_label || subject.subject || '综合' }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
+                  </el-tag>
+                </div>
+
+                <div class="assignment-book-card__images">
+                  <button
+                    v-for="(imageUrl, imageIndex) in book.image_urls"
+                    :key="`${book.submission_id}-${imageIndex}`"
+                    type="button"
+                    class="assignment-book-card__thumb"
+                    @click="openImageUrls(book.image_urls, imageIndex)"
+                  >
+                    <img :src="imageUrl" alt="今日作业图片" />
+                  </button>
+                </div>
+              </el-card>
+            </div>
+          </el-card>
+        </el-col>
+
+        <el-col :xs="24" :lg="10">
+          <el-card class="management-section">
+            <template #header>
+              <div class="section-head">
+                <div>
+                  <div class="section-title">待确认</div>
+                  <div class="section-subtitle">先处理 AI 识别出来但还没进入正式今日作业清单的内容。</div>
+                </div>
+              </div>
+            </template>
+
+            <el-empty v-if="!dashboard.pendingConfirmations.length" description="当前没有待确认内容" />
+            <div v-else class="stack-list">
+              <el-card
+                v-for="(item, index) in dashboard.pendingConfirmations"
+                :key="item.submission_id || index"
+                shadow="never"
+                class="management-item"
+              >
+                <div class="management-item__title">{{ item.title || item.subject || `待确认内容 ${index + 1}` }}</div>
+                <div class="management-item__meta">{{ item.reason || item.description || 'AI 识别后等待家长确认' }}</div>
+                <div v-if="item.recognized_subjects?.length" class="assignment-book-card__tags">
+                  <el-tag v-for="subject in item.recognized_subjects" :key="`${item.submission_id}-${subject.subject}`" size="small" type="warning" effect="plain">
+                    {{ subject.subject_label || subject.subject || '综合' }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
+                  </el-tag>
+                </div>
+              </el-card>
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+    </template>
+
+    <template v-else>
+      <el-row :gutter="16">
+        <el-col :xs="12" :sm="12" :lg="12">
+          <el-card class="summary-card">
+            <div class="metric-label">今日作业图</div>
+            <div class="metric-value">{{ studentSummary.assignmentBookCount }}</div>
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="12" :lg="12">
+          <el-card class="summary-card">
+            <div class="metric-label">上传记录</div>
+            <div class="metric-value">{{ studentSummary.uploadCount }}</div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-card class="management-section">
+        <template #header>
+          <div class="section-head">
+            <div>
+              <div class="section-title">今天的作业图</div>
+              <div class="section-subtitle">这里会显示当天识别到的作业本原图，方便核对今日作业。</div>
+            </div>
+          </div>
+        </template>
+
+        <el-empty v-if="!assignmentBooks.length" description="今天还没有识别到作业图" />
+        <div v-else class="assignment-book-stack">
+          <el-card
+            v-for="(book, index) in assignmentBooks"
+            :key="book.submission_id || index"
+            shadow="never"
+            class="assignment-book-card"
+          >
+            <div class="assignment-book-card__header">
+              <div>
+                <div class="assignment-book-card__title">{{ book.title || `今日作业图 ${index + 1}` }}</div>
+                <div class="assignment-book-card__meta">{{ formatDateTime(book.created_at) }}</div>
+              </div>
+              <el-tag :type="book.confirmed ? 'success' : 'warning'">{{ book.status_label || (book.confirmed ? '已入今日作业' : '待确认') }}</el-tag>
+            </div>
+
+            <div v-if="book.linked_plans?.length" class="assignment-book-card__tags">
+              <el-tag v-for="plan in book.linked_plans" :key="`${book.submission_id}-${plan.id}`" size="small" effect="plain">
+                {{ plan.subject_label || plan.subject || '综合' }} · {{ plan.title || '未命名作业' }}
+              </el-tag>
+            </div>
+
+            <div class="assignment-book-card__images">
+              <button
+                v-for="(imageUrl, imageIndex) in book.image_urls"
+                :key="`${book.submission_id}-${imageIndex}`"
+                type="button"
+                class="assignment-book-card__thumb"
+                @click="openImageUrls(book.image_urls, imageIndex)"
+              >
+                <img :src="imageUrl" alt="今日作业图片" />
+              </button>
+            </div>
+          </el-card>
+        </div>
+      </el-card>
+
+      <el-card v-if="gradedSubmissions.length" class="management-section">
+        <template #header>
+          <div class="section-head">
+            <div>
+              <div class="section-title">最近 AI 批改结果</div>
+              <div class="section-subtitle">这里会优先展示已经完成批改的作业，方便学生直接查看结果。</div>
+            </div>
+          </div>
+        </template>
+
+        <div class="submission-review-list__grid">
+          <el-card
+            v-for="submission in gradedSubmissions"
+            :key="`student-graded-${submission.id}`"
+            shadow="never"
+            class="submission-review-card"
+          >
+            <div class="submission-review-card__header">
+              <div>
+                <div class="submission-review-card__title">{{ submission.plan_title || submission.subject || '已批改作业' }}</div>
+                <div class="submission-review-card__meta">{{ formatDateTime(submission.created_at) }}</div>
+              </div>
+              <div class="submission-review-card__tags">
+                <el-tag size="small" :type="submissionStatusTone(submission)">{{ formatSubmissionStatus(submission) }}</el-tag>
+                <el-tag v-if="submission.score !== null && submission.score !== undefined" size="small" type="danger">
+                  {{ submission.score }} 分
+                </el-tag>
+              </div>
+            </div>
+
+            <div v-if="submissionGradeSummary(submission)" class="submission-review-card__stats">
+              <span>总分 {{ submissionGradeSummary(submission).score }}</span>
+              <span>{{ submissionGradeSummary(submission).correct_count }}/{{ submissionGradeSummary(submission).total_questions }} 正确</span>
+              <span>错题 {{ submissionGradeSummary(submission).wrong_count }}</span>
+            </div>
+
+            <div class="submission-review-card__feedback">
+              {{ submission.feedback || submissionStatusHint(submission) }}
+            </div>
+
+            <div v-if="submissionWrongQuestions(submission).length" class="submission-review-card__question-list">
+              <div
+                v-for="(question, questionIndex) in submissionWrongQuestions(submission)"
+                :key="`${submission.id}-student-${questionIndex}`"
+                class="submission-review-card__question"
+              >
+                <div class="submission-review-card__question-index">
+                  {{ question.question_number || `第${questionIndex + 1}题` }}
+                </div>
+                <div class="submission-review-card__question-title">{{ question.question_text || 'AI 识别到一道错题' }}</div>
+                <div class="submission-review-card__question-answer">学生答案：{{ question.student_answer || '-' }}</div>
+                <div class="submission-review-card__question-answer">正确答案：{{ question.correct_answer || '-' }}</div>
+              </div>
+            </div>
+          </el-card>
+        </div>
+      </el-card>
+    </template>
+
+    <el-card class="management-section">
+      <template #header>
+        <div class="section-head">
+          <div>
+            <div class="section-title">作业管理</div>
+              <div class="section-subtitle">
+              {{ isParent
+                ? '先看今日作业图，再把完成作业图片归类到具体作业项，也可以直接从这里发起 AI 批改。'
+                : '学生端只保留查看、放大和核对上传结果，方便确认当天作业进度。' }}
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <el-empty v-if="!homeworkGroups.length" :description="isParent ? '这一天还没有作业分组' : '今天还没有识别到作业'" />
+      <div v-else class="homework-board">
+        <el-card
+          v-for="group in homeworkGroups"
+          :key="group.group_key"
+          shadow="never"
+          class="homework-group"
+          :class="{ 'is-dropping': isParent && hoverPlanId && group.plan_ids.includes(hoverPlanId) }"
+        >
+          <div class="homework-group__header">
+            <div class="homework-group__copy">
+              <div class="homework-group__title">{{ groupTitle(group) }}</div>
+              <div class="homework-group__meta">{{ groupSubtitle(group) }} · {{ groupDate(group) }}</div>
+            </div>
+            <div class="homework-group__actions">
+              <el-tag :type="groupStatusTone(group)">{{ groupStatusText(group) }}</el-tag>
+              <el-button
+                v-if="isParent && group.plans.length"
+                type="success"
+                plain
+                :loading="completingGroupKey === group.group_key"
+                @click="markGroupCompleted(group)"
+              >
+                手动完成
+              </el-button>
+            </div>
+          </div>
+
+          <div v-if="isParent && group.plans.length" class="homework-group__toolbar">
+            <el-input
+              v-model="groupTitleDrafts[group.group_key]"
+              class="homework-group__name-input"
+              size="small"
+              placeholder="编辑作业名称"
+            />
+            <el-button
+              size="small"
+              type="primary"
+              :loading="savingGroupKey === group.group_key"
+              @click="saveGroupTitle(group)"
+            >
+              保存名称
+            </el-button>
+          </div>
+
+          <div class="homework-group__content">{{ groupContent(group) }}</div>
+
+          <div v-if="group.plans.length" class="homework-plan-list">
+            <div
+              v-for="plan in group.plans"
+              :key="plan.id"
+              class="homework-plan"
+              :class="{ 'is-drop-target': isParent && draggingImage && hoverPlanId === plan.id }"
+              @dragenter.prevent="isParent && (hoverPlanId = plan.id)"
+              @dragleave="isParent && (hoverPlanId = hoverPlanId === plan.id ? null : hoverPlanId)"
+              @dragover.prevent="isParent"
+              @drop.prevent="isParent && dropImageOnPlan(group, plan)"
+              @click="isParent && clickPlanForPickedImage(group, plan)"
+            >
+              <div class="homework-plan__head">
+                <div>
+                  <div class="homework-plan__title">{{ plan.title || '未命名作业' }}</div>
+                  <div class="homework-plan__meta">{{ plan.subject || 'general' }} · {{ plan.assignment_type || 'written' }}</div>
+                </div>
+                <div class="homework-plan__actions">
+                  <el-tag size="small" :type="plan.status === 'completed' ? 'success' : 'warning'">
+                    {{ formatPlanStatus(plan.status) }}
+                  </el-tag>
+                  <el-button size="small" text>拖拽图片到这里</el-button>
+                </div>
+              </div>
+              <div class="homework-plan__content">{{ planContent(plan) }}</div>
+            </div>
+          </div>
+
+            <div class="homework-image-grid">
+              <div
+                v-for="(image, index) in groupImages(group)"
+                :key="`${group.group_key}-${image.submission_id || 's'}-${image.image_index ?? index}`"
+                class="homework-image-grid__item"
+                :class="{
+                  'is-active': isParent && draggingImage && draggingImage.submission_id === image.submission_id && draggingImage.image_index === image.image_index,
+                  'is-draggable': isParent,
+                  'is-static': !isParent,
+                }"
+                :draggable="isParent"
+                @dragstart="isParent && startDragImage(image)"
+                @dragend="isParent && endDragImage()"
+                @click="isParent ? startDragImage(image) : openImagePreview(group, index)"
+              >
+                <el-image
+                  :src="image.image_url"
+                  fit="cover"
+                  class="homework-image-grid__thumb"
+              >
+                <template #error>
+                  <div class="image-strip__fallback">
+                    <div class="image-strip__fallback-title">图片无法预览</div>
+                    <a class="image-strip__fallback-link" :href="image.image_url" target="_blank" rel="noreferrer">打开原图</a>
+                  </div>
+                </template>
+              </el-image>
+              <div class="homework-image-grid__actions">
+                <el-button
+                  size="small"
+                  class="homework-image-grid__preview"
+                  @click.stop="openImagePreview(group, index)"
+                >
+                  放大
+                </el-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="homework-group__footer">
+            <span>图片 {{ group.image_count || 0 }} 张</span>
+            <span>提交 {{ group.submission_count || 0 }} 份</span>
+            <span v-if="isParent && draggingImage">已选中图片，点一下目标作业项即可归类</span>
+          </div>
+
+          <div v-if="group.submissions.length" class="submission-review-list">
+            <div class="submission-review-list__head">
+              <div class="submission-review-list__title">AI 批改与提交记录</div>
+              <div class="submission-review-list__hint">完成登记后可在这里发起批改，并查看错题生成情况。</div>
+            </div>
+
+            <div class="submission-review-list__grid">
+              <el-card
+                v-for="submission in group.submissions"
+                :key="submission.id"
+                shadow="never"
+                class="submission-review-card"
+              >
+                <div class="submission-review-card__header">
+                  <div>
+                    <div class="submission-review-card__title">{{ submission.plan_title || groupTitle(group) }}</div>
+                    <div class="submission-review-card__meta">{{ formatDateTime(submission.created_at) }}</div>
+                  </div>
+                  <div class="submission-review-card__tags">
+                    <el-tag size="small" :type="submissionStatusTone(submission)">{{ formatSubmissionStatus(submission) }}</el-tag>
+                    <el-tag v-if="submission.score !== null && submission.score !== undefined" size="small" type="danger">
+                      {{ submission.score }} 分
+                    </el-tag>
+                  </div>
+                </div>
+
+                <div v-if="submissionGradeSummary(submission)" class="submission-review-card__stats">
+                  <span>总分 {{ submissionGradeSummary(submission).score }}</span>
+                  <span>{{ submissionGradeSummary(submission).correct_count }}/{{ submissionGradeSummary(submission).total_questions }} 正确</span>
+                  <span>错题 {{ submissionGradeSummary(submission).wrong_count }}</span>
+                </div>
+
+                <div class="submission-review-card__feedback">
+                  {{ submission.feedback || submissionStatusHint(submission) }}
+                </div>
+
+                <div v-if="submissionWrongQuestions(submission).length" class="submission-review-card__question-list">
+                  <div
+                    v-for="(question, questionIndex) in submissionWrongQuestions(submission)"
+                    :key="`${submission.id}-${questionIndex}`"
+                    class="submission-review-card__question"
+                  >
+                    <div class="submission-review-card__question-index">
+                      {{ question.question_number || `第${questionIndex + 1}题` }}
+                    </div>
+                    <div class="submission-review-card__question-title">{{ question.question_text || 'AI 识别到一道错题' }}</div>
+                    <div class="submission-review-card__question-answer">学生答案：{{ question.student_answer || '-' }}</div>
+                    <div class="submission-review-card__question-answer">正确答案：{{ question.correct_answer || '-' }}</div>
+                    <div class="submission-review-card__question-analysis">{{ question.analysis || '暂无分析' }}</div>
+                  </div>
+                </div>
+
+                <div v-if="submissionWrongQuestionCount(submission)" class="submission-review-card__wrong">
+                  已整理 {{ submissionWrongQuestionCount(submission) }} 道错题，可在下方错题区查看。
+                </div>
+
+                <div v-if="isParent" class="submission-review-card__actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    :loading="gradingSubmissionId === submission.id"
+                    @click="gradeSubmission(submission)"
+                  >
+                    {{ submission.grading_status === 'graded' || submission.grading_status === 'reviewed' ? '重新 AI 批改' : '开始 AI 批改' }}
+                  </el-button>
+                </div>
+              </el-card>
+            </div>
+          </div>
+        </el-card>
+      </div>
+    </el-card>
+
+    <el-card v-if="isParent" class="management-section">
+      <template #header>
+        <div class="section-head">
+          <div>
+            <div class="section-title">AI 整理错题</div>
+            <div class="section-subtitle">保留题目、答案和分析，方便后续复习。</div>
+          </div>
+        </div>
+      </template>
+
+      <el-empty v-if="!dashboard.wrongQuestions.length" description="今天还没有整理出的错题" />
+      <div v-else class="wrong-grid">
+        <el-card v-for="question in dashboard.wrongQuestions" :key="question.id" shadow="never" class="wrong-card">
+          <div class="wrong-card__subject">{{ question.subject || 'general' }}</div>
+          <div class="wrong-card__title">{{ question.question_text || '未命名错题' }}</div>
+          <div class="wrong-card__answer">学生答案：{{ question.wrong_answer || '-' }}</div>
+          <div class="wrong-card__answer">正确答案：{{ question.answer || '-' }}</div>
+          <div class="wrong-card__analysis">{{ question.analysis || '暂无分析' }}</div>
+        </el-card>
+      </div>
+    </el-card>
+    <ElImageViewer
+      v-if="imageViewer.visible"
+      :url-list="imageViewer.images"
+      :initial-index="imageViewer.index"
+      @close="closeImagePreview"
+    />
+  </div>
+</template>

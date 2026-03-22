@@ -1,0 +1,277 @@
+export const FANREN_ASSET_REGISTRY = {
+  hero: {
+    key: 'hanli',
+    name: '韩立',
+    title: '青衫修士',
+    glyph: '韩',
+    tone: 'jade',
+    searchKeyword: '凡人修仙传 动画 人物 韩立',
+    src: '',
+  },
+  bosses: [
+    {
+      key: 'mo-dafu',
+      name: '墨大夫',
+      glyph: '墨',
+      tone: 'ink',
+      searchKeyword: '凡人修仙传 动画 人物 墨大夫',
+      src: '',
+    },
+    {
+      key: 'wangchan',
+      name: '王蝉',
+      glyph: '蝉',
+      tone: 'amber',
+      searchKeyword: '凡人修仙传 动画 人物 王蝉',
+      src: '',
+    },
+    {
+      key: 'jiyin',
+      name: '极阴祖师',
+      glyph: '极',
+      tone: 'violet',
+      searchKeyword: '凡人修仙传 动画 人物 极阴祖师',
+      src: '',
+    },
+    {
+      key: 'yuancha',
+      name: '元刹圣祖分魂',
+      glyph: '元',
+      tone: 'crimson',
+      searchKeyword: '凡人修仙传 动画 人物 元刹圣祖分魂',
+      src: '',
+    },
+    {
+      key: 'kongjian',
+      name: '空间节点与界面之力',
+      glyph: '界',
+      tone: 'sky',
+      searchKeyword: '凡人修仙传 动画 人物 空间节点与界面之力',
+      src: '',
+    },
+  ],
+  skills: [
+    {
+      key: 'changchun',
+      name: '长春功',
+      glyph: '功',
+      tone: 'jade',
+      searchKeyword: '凡人修仙传 动画 功法 长春功',
+      summary: '每日灵力获取 +10%',
+      power: 6,
+      src: '',
+    },
+    {
+      key: 'qingyuan',
+      name: '青元剑诀',
+      glyph: '剑',
+      tone: 'sky',
+      searchKeyword: '凡人修仙传 动画 功法 青元剑诀',
+      summary: '所有攻击技能倍率 +25%',
+      power: 18,
+      src: '',
+    },
+    {
+      key: 'dayan',
+      name: '大衍决',
+      glyph: '衍',
+      tone: 'violet',
+      searchKeyword: '凡人修仙传 动画 功法 大衍决',
+      summary: '暴击率 +12%，高档掉率 +3%',
+      power: 15,
+      src: '',
+    },
+    {
+      key: 'mingwang',
+      name: '明王诀',
+      glyph: '王',
+      tone: 'amber',
+      searchKeyword: '凡人修仙传 动画 功法 明王诀',
+      summary: 'HP +25%，DEF +15%',
+      power: 10,
+      src: '',
+    },
+    {
+      key: 'yuanci',
+      name: '元磁神光',
+      glyph: '磁',
+      tone: 'crimson',
+      searchKeyword: '凡人修仙传 动画 功法 元磁神光',
+      summary: '敌方 DEF 视为降低 25%',
+      power: 20,
+      src: '',
+    },
+    {
+      key: 'tianmo',
+      name: '梵圣真魔功',
+      glyph: '魔',
+      tone: 'ink',
+      searchKeyword: '凡人修仙传 动画 功法 梵圣真魔功',
+      summary: 'ATK、DEF、HP 全面 +20%',
+      power: 26,
+      src: '',
+    },
+  ],
+  artifacts: [
+    {
+      key: 'qingzhu',
+      name: '青竹蜂云剑',
+      glyph: '青',
+      tone: 'jade',
+      searchKeyword: '凡人修仙传 动画 法器 青竹蜂云剑',
+      summary: '主战法器，稳定增伤',
+      power: 16,
+      src: '',
+    },
+    {
+      key: 'xutian',
+      name: '虚天鼎',
+      glyph: '鼎',
+      tone: 'gold',
+      searchKeyword: '凡人修仙传 动画 法器 虚天鼎',
+      summary: '顶级护盾与压制重宝',
+      power: 14,
+      src: '',
+    },
+    {
+      key: 'fenglei',
+      name: '风雷翅',
+      glyph: '翅',
+      tone: 'sky',
+      searchKeyword: '凡人修仙传 动画 法器 风雷翅',
+      summary: '提升机动与先手',
+      power: 12,
+      src: '',
+    },
+    {
+      key: 'gui',
+      name: '鬼罗幡',
+      glyph: '幡',
+      tone: 'violet',
+      searchKeyword: '凡人修仙传 动画 法器 鬼罗幡',
+      summary: '控制型法宝，压低 Boss 反击',
+      power: 15,
+      src: '',
+    },
+    {
+      key: 'wuzi',
+      name: '五子同心魔',
+      glyph: '魔',
+      tone: 'crimson',
+      searchKeyword: '凡人修仙传 动画 法器 五子同心魔',
+      summary: '召唤联动型法宝',
+      power: 18,
+      src: '',
+    },
+    {
+      key: 'yuanci-shan',
+      name: '元磁山',
+      glyph: '山',
+      tone: 'ink',
+      searchKeyword: '凡人修仙传 动画 法器 元磁山',
+      summary: '终局重宝，压制敌方法宝',
+      power: 24,
+      src: '',
+    },
+    {
+      key: 'zhangtianping',
+      name: '掌天瓶',
+      glyph: '瓶',
+      tone: 'gold',
+      searchKeyword: '凡人修仙传 动画 人物 掌天瓶',
+      summary: '隐藏底牌，兼顾突破与掉落',
+      power: 30,
+      src: '',
+    },
+  ],
+}
+
+export const FANREN_STAGE_LIBRARY = [
+  {
+    key: 'lianqi',
+    name: '炼气期',
+    chapter: '七玄门 - 太南小会 - 黄枫谷前期',
+    thresholdPoints: 300,
+    requirement: '累计完成作业 30 次',
+    rewardText: '掉落基础功法与入门法器',
+    glyph: '炼',
+    tone: 'jade',
+    bosses: ['墨大夫', '余子童', '金光上人'],
+    featuredBoss: '墨大夫',
+    drops: ['长春功', '青竹蜂云剑', '掌天瓶'],
+  },
+  {
+    key: 'zhuji',
+    name: '筑基期',
+    chapter: '黄枫谷 - 燕家堡 - 灵石矿 - 乱星海初入',
+    thresholdPoints: 1200,
+    requirement: '85 分以上考试 8 次 / 90 分以上考试 3 次 / 每日任务 60 次',
+    rewardText: '掉落筑基层装备与稳定功法',
+    glyph: '筑',
+    tone: 'sky',
+    bosses: ['王蝉', '燕家强敌', '灵矿争夺者'],
+    featuredBoss: '王蝉',
+    drops: ['青元剑诀', '大衍决', '灵石矿资源'],
+  },
+  {
+    key: 'jiedan',
+    name: '结丹期',
+    chapter: '外星海苦修 - 结丹初期 - 妙音门',
+    thresholdPoints: 6500,
+    requirement: '累计灵力 6500 / 击败第一档 Boss 2 次',
+    rewardText: '掉落第一档功法与更强法器',
+    glyph: '丹',
+    tone: 'amber',
+    bosses: ['极阴祖师', '虚天殿顶尖结丹修士', '外海争斗者'],
+    featuredBoss: '极阴祖师',
+    drops: ['虚天鼎', '明王诀', '化灵符'],
+  },
+  {
+    key: 'yuanying',
+    name: '元婴期',
+    chapter: '灵渺园 - 七灵岛 - 天澜草原',
+    thresholdPoints: 16000,
+    requirement: '累计灵力 16000 / 第一档重宝或第一档功法 3 次',
+    rewardText: '掉落高阶重宝与终局功法',
+    glyph: '婴',
+    tone: 'violet',
+    bosses: ['元刹圣祖分魂', '车老妖化身', '金蛟王'],
+    featuredBoss: '元刹圣祖分魂',
+    drops: ['元磁神光', '风雷翅', '五子同心魔'],
+  },
+  {
+    key: 'huashen',
+    name: '化神期',
+    chapter: '昆吾山 - 小极宫 - 空间节点',
+    thresholdPoints: 24000,
+    requirement: '终局 Boss 解锁 / 高阶资源齐备',
+    rewardText: '掉落终局重宝与隐藏 Boss 线索',
+    glyph: '神',
+    tone: 'crimson',
+    bosses: ['空间节点与界面之力', '顶级障碍者', '一般清障型对手'],
+    featuredBoss: '空间节点与界面之力',
+    drops: ['梵圣真魔功', '元磁山', '风雷翅'],
+  },
+]
+
+export function getAssetByKey(group, key) {
+  const source = FANREN_ASSET_REGISTRY[group]
+  if (Array.isArray(source)) {
+    return source.find((item) => item.key === key) || null
+  }
+  if (source && typeof source === 'object') {
+    return source.key === key ? source : null
+  }
+  return null
+}
+
+export function getAssetByName(group, name) {
+  const source = FANREN_ASSET_REGISTRY[group]
+  if (Array.isArray(source)) {
+    return source.find((item) => item.name === name) || null
+  }
+  if (source && typeof source === 'object') {
+    return source.name === name ? source : null
+  }
+  return null
+}
