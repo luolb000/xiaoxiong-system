@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElImageViewer, ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, ZoomIn } from '@element-plus/icons-vue'
 import api, { buildApiUrl } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 
@@ -13,6 +14,8 @@ const hoverPlanId = ref(null)
 const savingGroupKey = ref(null)
 const completingGroupKey = ref(null)
 const gradingSubmissionId = ref(null)
+const confirmingSubmissionId = ref(null)
+const deletingImageKey = ref('')
 
 const today = new Date().toISOString().split('T')[0]
 
@@ -38,6 +41,22 @@ const imageViewer = reactive({
   images: [],
   index: 0,
 })
+const pendingConfirmDialog = reactive({
+  visible: false,
+  submissionId: null,
+  userId: null,
+  date: '',
+  title: '',
+  imageUrls: [],
+  subjects: [],
+})
+
+const subjectOptions = [
+  { label: '语文', value: 'chinese' },
+  { label: '数学', value: 'math' },
+  { label: '英语', value: 'english' },
+  { label: '综合', value: 'general' },
+]
 
 const isParent = computed(() => auth.user?.role === 'parent' || auth.user?.role === 'admin')
 const isTodaySelected = computed(() => filters.date === today)
@@ -94,6 +113,34 @@ const normalizeAssignmentBook = (item = {}) => ({
     ...subject,
     items: toArray(subject.items).map((value) => safeString(value)).filter(Boolean),
   })),
+})
+
+const normalizeRecognizedItem = (value) => {
+  if (value && typeof value === 'object') {
+    return {
+      title: safeString(value.title, '未命名作业'),
+      content: safeString(value.content),
+      assignment_type: safeString(value.assignment_type, 'written'),
+    }
+  }
+
+  return {
+    title: safeString(value, '未命名作业'),
+    content: '',
+    assignment_type: 'written',
+  }
+}
+
+const normalizeRecognizedSubject = (subject = {}) => ({
+  subject: safeString(subject.subject, 'general'),
+  subject_label: safeString(subject.subject_label),
+  items: toArray(subject.items).map(normalizeRecognizedItem).filter((item) => item.title || item.content),
+})
+
+const normalizePendingConfirmation = (item = {}) => ({
+  ...item,
+  image_urls: toArray(item.image_urls).map(normalizeImageUrl).filter(Boolean),
+  recognized_subjects: toArray(item.recognized_subjects).map(normalizeRecognizedSubject).filter((subject) => subject.items.length),
 })
 
 const normalizeGroup = (group = {}) => {
@@ -239,7 +286,8 @@ const normalizedManagementPayload = (payload = {}) => {
     source: 'management',
     summary: payload.summary || payload.overview || {},
     assignmentBooks: payload.assignment_books || payload.assignmentBooks || payload.assignment_images || [],
-    pendingConfirmations: payload.pending_confirmations || payload.pendingConfirmations || payload.awaiting_confirmation || [],
+    pendingConfirmations: (payload.pending_confirmations || payload.pendingConfirmations || payload.awaiting_confirmation || [])
+      .map(normalizePendingConfirmation),
     plans: payload.plans || payload.today_plans || payload.daily_plans || [],
     submissions: payload.submissions || payload.completed_homework || payload.records || [],
     groups,
@@ -332,6 +380,105 @@ const loadDashboard = async () => {
   }
 }
 
+const createPendingDraftItem = (item = {}) => ({
+  title: safeString(item.title, ''),
+  content: safeString(item.content, ''),
+  assignment_type: safeString(item.assignment_type, 'written'),
+})
+
+const createPendingDraftSubject = (subject = 'general', items = []) => ({
+  subject: safeString(subject, 'general'),
+  items: (items.length ? items : [createPendingDraftItem()]).map((item) => createPendingDraftItem(item)),
+})
+
+const openPendingConfirmation = (item) => {
+  const subjects = toArray(item?.recognized_subjects).map((subject) =>
+    createPendingDraftSubject(subject.subject, toArray(subject.items))
+  )
+
+  pendingConfirmDialog.submissionId = item?.submission_id || null
+  pendingConfirmDialog.userId = item?.user_id || filters.user_id || null
+  pendingConfirmDialog.date = filters.date
+  pendingConfirmDialog.title = item?.title || '待确认作业'
+  pendingConfirmDialog.imageUrls = toArray(item?.image_urls)
+  pendingConfirmDialog.subjects = subjects.length ? subjects : [createPendingDraftSubject()]
+  pendingConfirmDialog.visible = true
+}
+
+const closePendingConfirmation = () => {
+  pendingConfirmDialog.visible = false
+  pendingConfirmDialog.submissionId = null
+  pendingConfirmDialog.userId = null
+  pendingConfirmDialog.date = ''
+  pendingConfirmDialog.title = ''
+  pendingConfirmDialog.imageUrls = []
+  pendingConfirmDialog.subjects = []
+}
+
+const addPendingSubject = () => {
+  pendingConfirmDialog.subjects.push(createPendingDraftSubject())
+}
+
+const removePendingSubject = (subjectIndex) => {
+  pendingConfirmDialog.subjects.splice(subjectIndex, 1)
+  if (!pendingConfirmDialog.subjects.length) {
+    pendingConfirmDialog.subjects.push(createPendingDraftSubject())
+  }
+}
+
+const addPendingItem = (subjectIndex) => {
+  pendingConfirmDialog.subjects[subjectIndex]?.items.push(createPendingDraftItem())
+}
+
+const removePendingItem = (subjectIndex, itemIndex) => {
+  const items = pendingConfirmDialog.subjects[subjectIndex]?.items || []
+  items.splice(itemIndex, 1)
+  if (!items.length) {
+    items.push(createPendingDraftItem())
+  }
+}
+
+const submitPendingConfirmation = async () => {
+  const subjects = pendingConfirmDialog.subjects
+    .map((subject) => ({
+      subject: safeString(subject.subject, 'general'),
+      items: toArray(subject.items)
+        .map((item) => ({
+          title: safeString(item.title),
+          content: safeString(item.content),
+          assignment_type: safeString(item.assignment_type, 'written'),
+        }))
+        .filter((item) => item.title || item.content),
+    }))
+    .filter((subject) => subject.items.length)
+
+  if (!pendingConfirmDialog.submissionId || !pendingConfirmDialog.userId) {
+    ElMessage.error('待确认记录缺少必要信息')
+    return
+  }
+  if (!subjects.length) {
+    ElMessage.warning('请至少保留一条确认后的作业')
+    return
+  }
+
+  confirmingSubmissionId.value = pendingConfirmDialog.submissionId
+  try {
+    await api.post('/homework-ai/assignment-book/confirm', {
+      submission_id: pendingConfirmDialog.submissionId,
+      user_id: pendingConfirmDialog.userId,
+      date: pendingConfirmDialog.date || filters.date,
+      subjects,
+    })
+    ElMessage.success('已确认并替换今天的作业清单')
+    closePendingConfirmation()
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '确认失败')
+  } finally {
+    confirmingSubmissionId.value = null
+  }
+}
+
 const saveGroupTitle = async (group) => {
   const primaryPlan = groupPrimaryPlan(group)
   if (!primaryPlan) {
@@ -409,6 +556,46 @@ const bindImageToPlan = async (group, plan, image) => {
     await loadDashboard()
   } catch (error) {
     ElMessage.error(error?.response?.data?.error || '归类失败')
+  }
+}
+
+const removeGroupImage = async (group, image) => {
+  if (!image?.submission_id && !image?.submissionId) {
+    ElMessage.warning('当前图片缺少可删除的提交记录')
+    return
+  }
+
+  const submissionId = image.submission_id || image.submissionId
+  const imageIndex = Number.isInteger(image.image_index) ? image.image_index : null
+  if (imageIndex === null) {
+    ElMessage.warning('当前图片缺少可删除的图片索引')
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm('确认删除这张图片吗？删除后会从这项作业里移除。', '删除图片', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch (_) {
+    return
+  }
+
+  const imageKey = `${submissionId}-${imageIndex}`
+  deletingImageKey.value = imageKey
+  try {
+    await api.delete(`/homework-ai/submissions/${submissionId}/images/${imageIndex}`)
+    ElMessage.success('图片已删除')
+    if (draggingImage.value && draggingImage.value.submission_id === submissionId && draggingImage.value.image_index === imageIndex) {
+      draggingImage.value = null
+      hoverPlanId.value = null
+    }
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '删除图片失败')
+  } finally {
+    deletingImageKey.value = ''
   }
 }
 
@@ -657,6 +844,7 @@ onMounted(async () => {
                 :key="item.submission_id || index"
                 shadow="never"
                 class="management-item"
+                @click="openPendingConfirmation(item)"
               >
                 <div class="management-item__title">{{ item.title || item.subject || `待确认内容 ${index + 1}` }}</div>
                 <div class="management-item__meta">{{ item.reason || item.description || 'AI 识别后等待家长确认' }}</div>
@@ -664,6 +852,11 @@ onMounted(async () => {
                   <el-tag v-for="subject in item.recognized_subjects" :key="`${item.submission_id}-${subject.subject}`" size="small" type="warning" effect="plain">
                     {{ subject.subject_label || subject.subject || '综合' }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
                   </el-tag>
+                </div>
+                <div class="management-item__actions">
+                  <el-button size="small" type="primary" plain @click.stop="openPendingConfirmation(item)">
+                    确认并替换
+                  </el-button>
                 </div>
               </el-card>
             </div>
@@ -913,10 +1106,27 @@ onMounted(async () => {
               <div class="homework-image-grid__actions">
                 <el-button
                   size="small"
-                  class="homework-image-grid__preview"
+                  circle
+                  :icon="ZoomIn"
+                  class="homework-image-grid__icon-button homework-image-grid__preview"
+                  aria-label="放大图片"
+                  title="放大图片"
                   @click.stop="openImagePreview(group, index)"
                 >
                   放大
+                </el-button>
+                <el-button
+                  v-if="isParent"
+                  size="small"
+                  circle
+                  :icon="Delete"
+                  class="homework-image-grid__icon-button homework-image-grid__delete"
+                  aria-label="删除图片"
+                  title="删除图片"
+                  :loading="deletingImageKey === `${image.submission_id || image.submissionId}-${image.image_index}`"
+                  @click.stop="removeGroupImage(group, image)"
+                >
+                  删除
                 </el-button>
               </div>
             </div>
@@ -1023,6 +1233,70 @@ onMounted(async () => {
         </el-card>
       </div>
     </el-card>
+    <el-dialog
+      v-model="pendingConfirmDialog.visible"
+      title="确认并替换今日作业"
+      width="760px"
+      class="pending-confirm-dialog"
+      destroy-on-close
+    >
+      <div class="pending-confirm-dialog__intro">
+        <div class="pending-confirm-dialog__title">{{ pendingConfirmDialog.title || '待确认作业' }}</div>
+        <div class="pending-confirm-dialog__meta">确认后会直接覆盖当天现有的今日作业清单。</div>
+      </div>
+
+      <div v-if="pendingConfirmDialog.imageUrls.length" class="assignment-book-card__images pending-confirm-dialog__images">
+        <button
+          v-for="(imageUrl, imageIndex) in pendingConfirmDialog.imageUrls"
+          :key="`confirm-${imageIndex}`"
+          type="button"
+          class="assignment-book-card__thumb"
+          @click="openImageUrls(pendingConfirmDialog.imageUrls, imageIndex)"
+        >
+          <img :src="imageUrl" alt="待确认作业图" />
+        </button>
+      </div>
+
+      <div class="pending-confirm-dialog__subjects">
+        <div
+          v-for="(subject, subjectIndex) in pendingConfirmDialog.subjects"
+          :key="`subject-${subjectIndex}`"
+          class="pending-confirm-dialog__subject-card"
+        >
+          <div class="pending-confirm-dialog__subject-head">
+            <el-select v-model="subject.subject" class="pending-confirm-dialog__subject-select">
+              <el-option v-for="option in subjectOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+            <el-button text type="danger" @click="removePendingSubject(subjectIndex)">删除学科</el-button>
+          </div>
+
+          <div
+            v-for="(item, itemIndex) in subject.items"
+            :key="`subject-${subjectIndex}-item-${itemIndex}`"
+            class="pending-confirm-dialog__item-row"
+          >
+            <el-input v-model="item.title" placeholder="作业名，如：预习《我的奇思妙想》" />
+            <el-input v-model="item.content" placeholder="补充说明，可留空" />
+            <el-button text type="danger" @click="removePendingItem(subjectIndex, itemIndex)">删除</el-button>
+          </div>
+
+          <el-button text type="primary" @click="addPendingItem(subjectIndex)">+ 添加一项作业</el-button>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="pending-confirm-dialog__footer">
+          <el-button @click="closePendingConfirmation">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="confirmingSubmissionId === pendingConfirmDialog.submissionId"
+            @click="submitPendingConfirmation"
+          >
+            确认并替换今日作业
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
     <ElImageViewer
       v-if="imageViewer.visible"
       :url-list="imageViewer.images"

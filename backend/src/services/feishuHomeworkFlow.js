@@ -4,8 +4,71 @@ const { classifyFeishuHomeworkWithOpenClaw, hasOpenClawVisionCapability } = requ
 const {
   buildClarificationQuestion,
   inferFlowHeuristically,
-  findMatchedPlanIds
+  findMatchedPlanIds,
+  pickBestCompletedHomeworkPlan
 } = require('./feishuHomeworkIntent');
+
+function countMatches(text, patterns = []) {
+  return patterns.reduce((count, pattern) => count + (pattern.test(text) ? 1 : 0), 0);
+}
+
+function shouldFlipToCompleted({ next, heuristic, signalText, todayPlans = [], heuristicMatchedPlanIds = [] }) {
+  if (next.flow_type !== 'today_assignment') return null;
+
+  const completedSignalScore =
+    countMatches(signalText, [
+      /completed_homework/,
+      /worksheet/,
+      /exercise/,
+      /answer/,
+      /filled/,
+      /finished/,
+      /done/,
+      /reading/,
+      /fill in/,
+      /judge/,
+      /composition/,
+      /writing/,
+      /essay/,
+      /shadow/,
+      /作文/,
+      /习作/,
+      /预习/,
+      /提纲/,
+      /写作/,
+      /订正/,
+      /答案/,
+      /批改/
+    ]) + (heuristic.flow_type === 'completed_homework' ? 2 : 0);
+
+  const assignmentSignalScore = countMatches(signalText, [
+    /assignment/,
+    /record/,
+    /task list/,
+    /notice/,
+    /作业清单/,
+    /作业布置/,
+    /通知/,
+    /黑板/,
+    /抄写/
+  ]);
+
+  if (completedSignalScore < 2 || completedSignalScore <= assignmentSignalScore) {
+    return null;
+  }
+
+  const matchedPlanIds = heuristicMatchedPlanIds.length
+    ? heuristicMatchedPlanIds
+    : (() => {
+        const bestPlan = pickBestCompletedHomeworkPlan(todayPlans, signalText);
+        return bestPlan ? [bestPlan.id] : [];
+      })();
+
+  return {
+    matchedPlanIds,
+    reasonSuffix: 'reclassified as completed homework by local answer-page signals'
+  };
+}
 
 function buildMockClassifyResult({ imageUrls = [], todayPlans = [], recentMessages = [] }) {
   return inferFlowHeuristically({ imageUrls, todayPlans, recentMessages });
@@ -32,6 +95,13 @@ function finalizeFlowResult({ result, heuristic, effectiveImageUrls, recentMessa
     ...(Array.isArray(recentMessages) ? recentMessages : [])
   ].join('\n');
   const heuristicMatchedPlanIds = findMatchedPlanIds(matchingSignalText, todayPlans);
+  const flipToCompleted = shouldFlipToCompleted({
+    next,
+    heuristic,
+    signalText: matchingSignalText.toLowerCase(),
+    todayPlans,
+    heuristicMatchedPlanIds
+  });
 
   if (looksLikeAssignmentRecord && next.flow_type === 'unclear') {
     next.flow_type = 'today_assignment';
@@ -57,6 +127,19 @@ function finalizeFlowResult({ result, heuristic, effectiveImageUrls, recentMessa
     next.needs_clarification = false;
     next.clarification_question = '';
     next.suggested_action = 'submit_and_grade';
+  }
+
+  if (flipToCompleted) {
+    next.flow_type = 'completed_homework';
+    next.matched_plan_ids = flipToCompleted.matchedPlanIds;
+    next.reason = next.reason
+      ? `${next.reason}; ${flipToCompleted.reasonSuffix}`
+      : flipToCompleted.reasonSuffix;
+    next.needs_clarification = !next.matched_plan_ids.length && todayPlans.length !== 1;
+    next.clarification_question = next.needs_clarification ? buildClarificationQuestion() : '';
+    next.suggested_action = next.matched_plan_ids.length || todayPlans.length === 1
+      ? 'submit_and_grade'
+      : 'ask_student';
   }
 
   if (next.needs_clarification && (!next.clarification_question || next.clarification_question.length > 28)) {

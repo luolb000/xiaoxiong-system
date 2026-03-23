@@ -197,7 +197,8 @@ function buildAnalyzeThenConfirmPayload(studentId, imageUrls, note, date) {
     body: {
       user_id: studentId,
       image_urls: imageUrls,
-      note
+      note,
+      date
     },
     confirm: {
       endpoint: '/api/homework-ai/assignment-book/confirm',
@@ -363,11 +364,15 @@ async function executeActionPayload(nextStep, actionPayload = {}) {
       if (nextStep === 'analyze_then_confirm') {
         const subjects = Array.isArray(data?.analysis_result?.subjects) ? data.analysis_result.subjects : [];
         if (data?.submission_id && subjects.length) {
+          const confirmedDate =
+            actionPayload.confirm?.body?.date ||
+            actionPayload.body?.date ||
+            data?.analysis_result?.date;
           try {
             confirmData = await materializeDailyPlans({
               submissionId: data.submission_id,
               userId: actionPayload.body?.user_id,
-              date: data?.analysis_result?.date || actionPayload.confirm?.body?.date,
+              date: confirmedDate,
               subjects
             });
           } catch (error) {

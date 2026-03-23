@@ -504,6 +504,45 @@ function formatAssignmentBookRow(row, linkedPlans = []) {
   };
 }
 
+function buildAssignmentBookCollections(rows = [], plans = []) {
+  const assignmentRows = Array.isArray(rows) ? rows : [];
+  const planRows = Array.isArray(plans) ? plans : [];
+  const confirmedSubmissionIds = new Set(
+    planRows
+      .map(plan => parsePositiveInt(plan.source_submission_id))
+      .filter(Boolean)
+  );
+  const linkedPlanMap = new Map();
+  for (const plan of planRows) {
+    const submissionId = parsePositiveInt(plan.source_submission_id);
+    if (!submissionId) continue;
+    if (!linkedPlanMap.has(submissionId)) {
+      linkedPlanMap.set(submissionId, []);
+    }
+    linkedPlanMap.get(submissionId).push(plan);
+  }
+
+  const confirmedRows = assignmentRows.filter(row => confirmedSubmissionIds.has(row.id));
+  const latestConfirmedTs = confirmedRows.reduce((max, row) => {
+    const ts = Date.parse(row.created_at || '') || 0;
+    return ts > max ? ts : max;
+  }, 0);
+
+  const pendingRows = assignmentRows.filter(row => {
+    if (confirmedSubmissionIds.has(row.id)) return false;
+    if (!latestConfirmedTs) return true;
+    const rowTs = Date.parse(row.created_at || '') || 0;
+    return rowTs > latestConfirmedTs;
+  });
+
+  const visibleAssignmentRows = confirmedRows.length ? confirmedRows : pendingRows;
+
+  return {
+    assignmentBooks: visibleAssignmentRows.map(row => formatAssignmentBookRow(row, linkedPlanMap.get(row.id) || [])),
+    pendingConfirmations: pendingRows.map(formatPendingConfirmationRow)
+  };
+}
+
 function annotateSubmissionSources(submissions = []) {
   return submissions.map(item => ({
     ...item,
@@ -889,10 +928,23 @@ async function syncHomeworkDayToMirrorUsers(sourceUserId, date) {
   }
 }
 
+async function syncHomeworkDayToMirrorUsersSafely(sourceUserId, date) {
+  if (!sourceUserId || !date) return;
+  try {
+    await syncHomeworkDayToMirrorUsers(sourceUserId, date);
+  } catch (error) {
+    console.error('sync homework day to mirror users failed:', {
+      sourceUserId,
+      date,
+      error: error?.message || String(error)
+    });
+  }
+}
+
 router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
   if (!ensureParent(req, res)) return;
 
-  const { user_id, image_urls = [], note } = req.body || {};
+  const { user_id, image_urls = [], note, date } = req.body || {};
   const userId = parsePositiveInt(user_id);
   if (!userId) {
     return res.status(400).json({ success: false, error: 'user_id 无效' });
@@ -906,11 +958,16 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
     return res.status(404).json({ success: false, error: '目标学生不存在' });
   }
 
-  const date = new Date().toISOString().split('T')[0];
+  const targetDate = String(date || '').trim() || new Date().toISOString().split('T')[0];
 
   try {
-    const ai = await analyzeAssignmentBook({ userId, imageUrls: image_urls, note, date });
+    const ai = await analyzeAssignmentBook({ userId, imageUrls: image_urls, note, date: targetDate });
     const isRealAiMode = ai.mode === 'ai' || ai.mode === 'openclaw';
+    const normalizedAnalysisResult = {
+      ...(ai.result || {}),
+      detected_date: ai?.result?.date || null,
+      date: targetDate
+    };
 
     const submission = await transaction(async ({ run }) => {
       const result = await run(
@@ -920,14 +977,14 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
           userId,
           JSON.stringify(image_urls),
           JSON.stringify(ai.raw),
-          JSON.stringify(ai.result),
+          JSON.stringify(normalizedAnalysisResult),
           isRealAiMode ? 'AI 已完成作业本识别，请家长确认今日作业清单' : '当前未配置真实模型，已使用 mock 识别结果，请家长确认今日作业清单'
         ]
       );
       return result.lastID;
     });
 
-    await syncHomeworkDayToMirrorUsers(userId, date);
+    await syncHomeworkDayToMirrorUsersSafely(userId, targetDate);
 
     res.json({
       success: true,
@@ -935,7 +992,7 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
         submission_id: submission,
         student: targetUser,
         analysis_mode: ai.mode,
-        analysis_result: ai.result,
+        analysis_result: normalizedAnalysisResult,
         message: isRealAiMode ? 'AI 识别完成，请确认今日作业清单' : '当前使用 mock 识别结果，请确认今日作业清单'
       }
     });
@@ -1012,7 +1069,7 @@ router.post('/assignment-book/confirm', authMiddleware, async (req, res) => {
       return createdPlans;
     });
 
-    await syncHomeworkDayToMirrorUsers(userId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(userId, targetDate);
 
     res.json({
       success: true,
@@ -1049,15 +1106,7 @@ router.get('/plans', authMiddleware, async (req, res) => {
         [targetUserId, date]
       )
     ]);
-    const assignmentBookPlanMap = new Map();
-    for (const plan of plans) {
-      if (!plan.source_submission_id) continue;
-      if (!assignmentBookPlanMap.has(plan.source_submission_id)) {
-        assignmentBookPlanMap.set(plan.source_submission_id, []);
-      }
-      assignmentBookPlanMap.get(plan.source_submission_id).push(plan);
-    }
-    const assignmentBooks = assignmentRows.map(row => formatAssignmentBookRow(row, assignmentBookPlanMap.get(row.id) || []));
+    const { assignmentBooks } = buildAssignmentBookCollections(assignmentRows, plans);
     const groups = groupSubmissionsByPlan({ plans, submissions: [] });
 
     res.json({
@@ -1151,7 +1200,7 @@ router.patch('/plans/:planId', authMiddleware, async (req, res) => {
       );
     });
 
-    await syncHomeworkDayToMirrorUsers(sourceUserId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
 
     res.json({
       success: true,
@@ -1222,7 +1271,7 @@ router.post('/plans/:planId/complete', authMiddleware, async (req, res) => {
       );
     });
 
-    await syncHomeworkDayToMirrorUsers(sourceUserId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
 
     res.json({
       success: true,
@@ -1257,21 +1306,7 @@ router.get('/management', authMiddleware, async (req, res) => {
       return res.status(404).json({ success: false, error: '目标学生不存在' });
     }
 
-    const [pendingRows, plans, submissionRows, assignmentRows] = await Promise.all([
-      all(
-        `SELECT hs.*, COALESCE(u.nickname, u.username) AS student_name
-         FROM homework_submissions hs
-         LEFT JOIN users u ON u.id = hs.user_id
-         WHERE hs.user_id = ?
-           AND hs.submission_type = 'assignment_book'
-           AND date(COALESCE(json_extract(hs.parsed_result, '$.date'), hs.created_at)) = date(?)
-           AND NOT EXISTS (
-             SELECT 1 FROM daily_assignment_plans dap
-             WHERE dap.source_submission_id = hs.id
-           )
-         ORDER BY hs.created_at DESC, hs.id DESC`,
-        [requestedUserId, targetDate]
-      ),
+    const [plans, submissionRows, assignmentRows] = await Promise.all([
       all(
         `SELECT *
          FROM daily_assignment_plans
@@ -1303,17 +1338,7 @@ router.get('/management', authMiddleware, async (req, res) => {
         [requestedUserId, targetDate]
       )
     ]);
-
-    const pendingConfirmations = pendingRows.map(formatPendingConfirmationRow);
-    const assignmentBookPlanMap = new Map();
-    for (const plan of plans) {
-      if (!plan.source_submission_id) continue;
-      if (!assignmentBookPlanMap.has(plan.source_submission_id)) {
-        assignmentBookPlanMap.set(plan.source_submission_id, []);
-      }
-      assignmentBookPlanMap.get(plan.source_submission_id).push(plan);
-    }
-    const assignmentBooks = assignmentRows.map(row => formatAssignmentBookRow(row, assignmentBookPlanMap.get(row.id) || []));
+    const { assignmentBooks, pendingConfirmations } = buildAssignmentBookCollections(assignmentRows, plans);
     const submissions = annotateSubmissionSources(await hydrateSubmissionsWithImages(submissionRows.map(formatSubmissionRow)));
     const submissionImages = submissions.flatMap(item => item.image_items || []);
     const groups = groupSubmissionsByPlan({ plans, submissions, submissionImages });
@@ -1428,7 +1453,7 @@ router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
       targetDate = plan.date;
       const insert = await run(
         `INSERT INTO homework_submissions (homework_id, user_id, plan_id, subject, submission_type, image_urls, raw_ai_result, parsed_result, completion_status, grading_status, feedback, updated_at)
-         VALUES (NULL, ?, ?, ?, 'written_homework', ?, ?, ?, 'completed', 'pending', ?)`,
+         VALUES (NULL, ?, ?, ?, 'written_homework', ?, ?, ?, 'completed', 'pending', ?, CURRENT_TIMESTAMP)`,
         [
           plan.user_id,
           plan.id,
@@ -1462,10 +1487,11 @@ router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
       };
     });
 
-    await syncHomeworkDayToMirrorUsers(sourceUserId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
 
     res.json({ success: true, data: result });
   } catch (error) {
+    console.error('submit homework images failed:', error);
     res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '提交失败' });
   }
 });
@@ -1585,12 +1611,153 @@ router.post('/submissions/:submissionId/attach-images', authMiddleware, async (r
       };
     });
 
-    await syncHomeworkDayToMirrorUsers(sourceUserId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
 
     res.json({ success: true, data: result });
   } catch (error) {
     console.error('attach homework submission images failed:', error);
     res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '关联图片失败' });
+  }
+});
+
+router.delete('/submissions/:submissionId/images/:imageIndex', authMiddleware, async (req, res) => {
+  if (!ensureParent(req, res)) return;
+
+  const submissionId = parsePositiveInt(req.params.submissionId);
+  const imageIndex = parseNonNegativeInt(req.params.imageIndex);
+
+  if (!submissionId || imageIndex === null) {
+    return res.status(400).json({ success: false, error: 'submissionId 或 imageIndex 无效' });
+  }
+
+  try {
+    let sourceUserId = null;
+    let targetDate = null;
+    const result = await transaction(async ({ get, all, run }) => {
+      const submission = await get('SELECT * FROM homework_submissions WHERE id = ?', [submissionId]);
+      if (!submission) {
+        const error = new Error('提交记录不存在');
+        error.status = 404;
+        throw error;
+      }
+
+      sourceUserId = submission.user_id;
+      targetDate = extractSubmissionDate(submission);
+      const parsedSubmissionImages = safeJsonParse(submission.image_urls, []);
+      const submissionImageUrls = Array.isArray(parsedSubmissionImages) ? parsedSubmissionImages : [];
+
+      const imageRow = await get(
+        `SELECT id, submission_id, image_index, image_url, plan_id
+         FROM homework_submission_images
+         WHERE submission_id = ? AND image_index = ?`,
+        [submissionId, imageIndex]
+      );
+      const fallbackImageUrl = submissionImageUrls[imageIndex] || null;
+
+      if (!imageRow && !fallbackImageUrl) {
+        const error = new Error('要删除的图片不存在');
+        error.status = 404;
+        throw error;
+      }
+
+      if (imageRow) {
+        await run(
+          'DELETE FROM homework_submission_images WHERE submission_id = ? AND image_index = ?',
+          [submissionId, imageIndex]
+        );
+      }
+
+      const remainingImageRows = await all(
+        `SELECT image_index, image_url, plan_id
+         FROM homework_submission_images
+         WHERE submission_id = ?
+         ORDER BY image_index, id`,
+        [submissionId]
+      );
+      const remainingSubmissionImageUrls = submissionImageUrls.filter((_, index) => index !== imageIndex);
+      if (remainingImageRows.length) {
+        for (let nextIndex = 0; nextIndex < remainingImageRows.length; nextIndex += 1) {
+          const row = remainingImageRows[nextIndex];
+          if (row.image_index !== nextIndex) {
+            await run(
+              'UPDATE homework_submission_images SET image_index = ? WHERE submission_id = ? AND image_index = ?',
+              [nextIndex, submissionId, row.image_index]
+            );
+            row.image_index = nextIndex;
+          }
+        }
+      }
+
+      const previousParsedResult = safeJsonParse(submission.parsed_result, {}) || {};
+      const affectedPlanIds = new Set(
+        [
+          parsePositiveInt(submission.plan_id),
+          parsePositiveInt(previousParsedResult.matched_plan_id),
+          parsePositiveInt(imageRow?.plan_id)
+        ].filter(Boolean)
+      );
+
+      const remainingImageUrls = remainingImageRows.length
+        ? remainingImageRows.map(row => row.image_url).filter(Boolean)
+        : remainingSubmissionImageUrls;
+
+      if (!remainingImageUrls.length) {
+        await run('DELETE FROM point_transactions WHERE related_id = ?', [submissionId]);
+        await run('DELETE FROM homework_submissions WHERE id = ?', [submissionId]);
+      } else {
+        const distinctPlanIds = [...new Set(remainingImageRows.map(row => parsePositiveInt(row.plan_id)).filter(Boolean))];
+        const nextPlanId = distinctPlanIds.length === 1 ? distinctPlanIds[0] : null;
+        if (nextPlanId) {
+          affectedPlanIds.add(nextPlanId);
+        }
+        await run(
+          'UPDATE homework_submissions SET image_urls = ?, plan_id = ?, parsed_result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          [
+            JSON.stringify(remainingImageUrls),
+            nextPlanId,
+            JSON.stringify({
+              ...previousParsedResult,
+              matched_plan_id: nextPlanId
+            }),
+            submissionId
+          ]
+        );
+      }
+
+      const affectedPlans = affectedPlanIds.size
+        ? await all(
+            `SELECT id, group_key, date, subject, title, content
+             FROM daily_assignment_plans
+             WHERE id IN (${[...affectedPlanIds].map(() => '?').join(',')})`,
+            [...affectedPlanIds]
+          )
+        : [];
+      const affectedGroupKeys = [...new Set(
+        affectedPlans
+          .map(item => item.group_key || buildPlanGroupKey(item))
+          .filter(Boolean)
+      )];
+
+      if (affectedGroupKeys.length) {
+        await syncPlanGroupsStatus({ all, run }, submission.user_id, targetDate, affectedGroupKeys);
+      }
+
+      return {
+        submission_id: submissionId,
+        removed_image_index: imageIndex,
+        removed_image_url: imageRow?.image_url || fallbackImageUrl,
+        removed_submission: remainingImageUrls.length === 0,
+        remaining_image_count: remainingImageUrls.length,
+        affected_group_keys: affectedGroupKeys
+      };
+    });
+
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
+
+    res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('delete homework submission image failed:', error);
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '删除图片失败' });
   }
 });
 
@@ -1785,7 +1952,7 @@ router.post('/submissions/:submissionId/grade', authMiddleware, async (req, res)
       };
     });
 
-    await syncHomeworkDayToMirrorUsers(submission.user_id, extractSubmissionDate(submission));
+    await syncHomeworkDayToMirrorUsersSafely(submission.user_id, extractSubmissionDate(submission));
 
     const newAchievements = await checkAchievements(submission.user_id);
 
@@ -1862,7 +2029,7 @@ router.post('/submissions/:submissionId/review', authMiddleware, async (req, res
       return formatSubmissionRow(updated);
     });
 
-    await syncHomeworkDayToMirrorUsers(sourceUserId, targetDate);
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
 
     res.json({ success: true, data: { ...data, message: '提交记录已更新' } });
   } catch (error) {
