@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
@@ -20,6 +20,16 @@ const fanrenRoutes = require('./src/routes/fanren');
 const app = express();
 const frontendDistPath = path.resolve(__dirname, '../frontend/dist');
 const mediaRootPath = path.resolve('/home/luolb/.openclaw/media');
+const serverErrorLogPath = path.resolve('/home/luolb/.openclaw/logs/xiaoxiong-backend-errors.log');
+
+function appendServerErrorLog(label, payload) {
+  try {
+    const line = JSON.stringify({ ts: new Date().toISOString(), label, ...(payload || {}) });
+    fs.appendFileSync(serverErrorLogPath, `${line}` + "`n", 'utf8');
+  } catch {
+  }
+}
+
 
 function resolveMediaPath(input) {
   const raw = String(input || '').trim();
@@ -88,19 +98,32 @@ if (fs.existsSync(frontendDistPath)) {
 }
 
 app.use((err, req, res, next) => {
+  appendServerErrorLog('server_error', {
+    method: req.method,
+    path: req.originalUrl,
+    error: err?.message || String(err),
+    stack: err?.stack || null
+  });
   console.error('server error:', err);
   if (res.headersSent) return next(err);
   res.status(500).json({ success: false, error: '服务器内部错误' });
 });
 
 process.on('unhandledRejection', (reason) => {
+  appendServerErrorLog('unhandled_rejection', {
+    error: reason?.message || String(reason),
+    stack: reason?.stack || null
+  });
   console.error('unhandled rejection:', reason);
 });
 
 process.on('uncaughtException', (error) => {
+  appendServerErrorLog('uncaught_exception', {
+    error: error?.message || String(error),
+    stack: error?.stack || null
+  });
   console.error('uncaught exception:', error);
 });
-
 async function startServer() {
   try {
     await initDatabase();

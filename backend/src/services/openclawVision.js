@@ -24,8 +24,6 @@ const DIFFICULTY_ENUM = ['easy', 'medium', 'hard'];
 const COMPLETION_STATUS_ENUM = ['completed', 'partially_completed', 'unclear'];
 
 let runtimePromise = null;
-let capabilityPromise = null;
-
 const OPENCLAW_TASK_TIMEOUT_MS = {
   classify: 35000,
   analyze_assignment: 50000,
@@ -239,13 +237,11 @@ async function resolveVisionRuntime() {
 }
 
 async function hasOpenClawVisionCapability() {
-  if (!capabilityPromise) {
-    capabilityPromise = resolveVisionRuntime()
-      .then(runtime => Boolean(runtime))
-      .catch(() => false);
+  try {
+    return Boolean(await resolveVisionRuntime());
+  } catch {
+    return false;
   }
-
-  return capabilityPromise;
 }
 
 async function invokeOpenClawJsonTask({ systemPrompt, prompt, imageUrls, maxTokens = 900, timeoutMs = 45000, taskName = 'generic' }) {
@@ -423,6 +419,10 @@ async function analyzeAssignmentBookWithOpenClaw({ userId, imageUrls = [], note,
       'You extract today\'s written homework from elementary-school homework images.',
       'Return JSON only. No markdown. No extra prose.',
       'Only include assignments that are clearly visible in the image.',
+      'Preserve the original handwritten shorthand instead of replacing it with generic labels.',
+      'Keep page ranges, unit markers, numbers, and notebook abbreviations exactly as written when possible.',
+      'If a subject block contains multiple numbered lines, return multiple items instead of merging them.',
+      'If the note is a compact daily homework list with three vertical blocks and no explicit subject labels, prefer reading them as Chinese first, Math second, English third unless the text clearly says otherwise.',
       'Skip oral homework and skip anything unreadable.'
     ].join(' '),
     prompt: [
@@ -434,6 +434,9 @@ async function analyzeAssignmentBookWithOpenClaw({ userId, imageUrls = [], note,
       '- each item must contain title, content, assignment_type, status.',
       '- assignment_type must be written.',
       '- status must be pending.',
+      '- Do not output generic titles like “语文作业”, “数学作业”, “英语作业” when the image contains a more specific handwritten item.',
+      '- Keep handwritten tokens such as 习作, 复习8, 册P30-33, 订签M1卷 exactly if they are visible.',
+      '- If a line is partially readable, keep the exact visible shorthand instead of expanding it into a guessed sentence.',
       `Fallback date: ${date}`,
       `Extra note: ${note || 'none'}`
     ].join('\n'),

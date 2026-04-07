@@ -6,10 +6,9 @@ export const useUiStore = defineStore('ui', {
     newAchievements: [],
   }),
   actions: {
-    showAchievements(list = []) {
-      if (!list.length) return
-      this.newAchievements = list
-      this.achievementDialogVisible = true
+    showAchievements() {
+      this.newAchievements = []
+      this.achievementDialogVisible = false
     },
     closeAchievements() {
       this.achievementDialogVisible = false

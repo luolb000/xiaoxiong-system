@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="768" height="1024" viewBox="0 0 768 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="28" y="28" width="712" height="968" rx="44" fill="none" stroke="#f3e0a2" stroke-width="8"/>
+  <rect x="52" y="52" width="664" height="920" rx="30" fill="none" stroke="#fff5d7" stroke-opacity="0.72" stroke-width="2"/>
+  <path d="M112 94 H656" stroke="#f3e0a2" stroke-opacity="0.3" stroke-width="4"/>
+  <path d="M112 930 H656" stroke="#f3e0a2" stroke-opacity="0.3" stroke-width="4"/>
+  <circle cx="116" cy="116" r="18" fill="#fff5d7" fill-opacity="0.5"/>
+  <circle cx="652" cy="908" r="18" fill="#fff5d7" fill-opacity="0.5"/>
+  <text x="384" y="104" text-anchor="middle" fill="#fff5d7" font-size="20" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">鎏金框</text>
+</svg>

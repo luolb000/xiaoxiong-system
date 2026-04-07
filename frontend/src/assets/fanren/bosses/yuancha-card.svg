@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="768" height="1024" viewBox="0 0 768 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg-yuancha" x1="96" y1="80" x2="672" y2="944" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5c1f2a" />
+      <stop offset="1" stop-color="#d96b7e" />
+    </linearGradient>
+    <radialGradient id="glow-yuancha" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(570 198) rotate(134.116) scale(332.815 287.139)">
+      <stop stop-color="#ffe1e7" stop-opacity="0.95" />
+      <stop offset="1" stop-color="#ffe1e7" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="26" y="26" width="716" height="972" rx="46" fill="url(#bg-yuancha)"/>
+  <rect x="44" y="44" width="680" height="936" rx="34" stroke="#f1b0bf" stroke-opacity="0.86" stroke-width="3"/>
+  <circle cx="606" cy="198" r="210" fill="url(#glow-yuancha)"/>
+  <circle cx="152" cy="180" r="84" fill="#ffe1e7" fill-opacity="0.16"/>
+  <path d="M92 876 C188 810 300 812 374 876 C452 944 572 946 676 852" stroke="#f1b0bf" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round"/>
+  <g opacity="0.96">
+    <rect x="106" y="128" width="300" height="48" rx="24" fill="rgba(255,255,255,0.12)"/>
+    <text x="132" y="160" fill="#F7F3EA" font-size="22" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif" letter-spacing="6">BOSSES</text>
+  </g>
+  <g transform="translate(0 12)">
+    
+    <path d="M174 372 C202 286 224 198 258 150 C293 198 316 286 338 372" fill="none" stroke="#f1b0bf" stroke-width="8" stroke-linejoin="round"/>
+    <circle cx="256" cy="144" r="42" fill="none" stroke="#f1b0bf" stroke-width="8"/>
+    <path d="M214 238 C236 254 276 254 298 238" fill="none" stroke="#f1b0bf" stroke-width="6" stroke-linecap="round"/>
+  
+  </g>
+  <circle cx="256" cy="282" r="116" fill="rgba(255,255,255,0.08)"/>
+  <text x="256" y="318" text-anchor="middle" fill="#FBF7EE" font-size="92" font-weight="700" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">元</text>
+  <text x="96" y="704" fill="#F7F3EA" font-size="58" font-weight="700" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">元刹圣祖分魂</text>
+  <text x="96" y="758" fill="#ffe1e7" font-size="28" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">圣祖残影</text>
+  <rect x="96" y="804" width="576" height="1" fill="#f1b0bf" fill-opacity="0.38"/>
+  <text x="96" y="856" fill="#EEF4F8" font-size="24" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">本地统一卡面 · 后续可按动画参考替换</text>
+  <text x="96" y="902" fill="#EEF4F8" fill-opacity="0.74" font-size="20" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">key: yuancha</text>
+  <text x="624" y="942" text-anchor="end" fill="#ffe1e7" font-size="22" font-family="'Microsoft YaHei', 'PingFang SC', sans-serif">凡人修仙传</text>
+</svg>

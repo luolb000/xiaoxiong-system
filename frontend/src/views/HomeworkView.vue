@@ -67,6 +67,7 @@ const subjectOptions = [
   { label: '综合', value: 'general' },
 ]
 
+const subjectOrderMap = Object.fromEntries(subjectOptions.map((item, index) => [item.value, index]))
 const subjectLabelMap = Object.fromEntries(subjectOptions.map((item) => [item.value, item.label]))
 const cleanSubjectLabelMap = {
   chinese: '语文',
@@ -305,8 +306,6 @@ const displayGroupSubtitle = (group = {}) => {
   return `${subject} · ${countText}`
 }
 
-const displayGroupContent = (group = {}) => safeString(group.content || group.plan_content || '', '暂无作业说明')
-
 const groupImages = (group = {}) => toArray(group.image_items).map(normalizeGroupItem)
 const previewImages = (group = {}) => groupImages(group).map((image) => image.image_url).filter(Boolean)
 const assignmentBooks = computed(() =>
@@ -323,6 +322,62 @@ const groupPrimaryPlan = (group = {}) => toArray(group.plans)[0] || null
 const groupDate = (group = {}) => safeString(group.date || filters.date, filters.date)
 
 const homeworkGroups = computed(() => mergeGroups(dashboard.value.groups || []))
+
+const compactGroupMeta = (group = {}) => {
+  const parts = [
+    `${group.plan_count || 0} 项`,
+    `${group.image_count || 0} 张图`,
+  ]
+  if (group.submission_count) {
+    parts.push(`${group.submission_count} 份提交`)
+  }
+  parts.push(groupDate(group))
+  return parts.join(' · ')
+}
+
+const homeworkSubjectSections = computed(() => {
+  const sectionMap = new Map()
+
+  for (const group of homeworkGroups.value) {
+    const subject = safeString(group.subject || groupPrimaryPlan(group)?.subject, 'general')
+    if (!sectionMap.has(subject)) {
+      sectionMap.set(subject, {
+        subject,
+        label: displaySubjectLabel(subject, '综合'),
+        groups: [],
+        planCount: 0,
+        imageCount: 0,
+        submissionCount: 0,
+        completedCount: 0,
+      })
+    }
+
+    const section = sectionMap.get(subject)
+    section.groups.push(group)
+    section.planCount += group.plan_count || 0
+    section.imageCount += group.image_count || 0
+    section.submissionCount += group.submission_count || 0
+    if (group.status === 'completed') {
+      section.completedCount += 1
+    }
+  }
+
+  return Array.from(sectionMap.values())
+    .map((section) => ({
+      ...section,
+      groups: section.groups.sort((a, b) => {
+        const dateDiff = String(b.date || '').localeCompare(String(a.date || ''))
+        if (dateDiff !== 0) return dateDiff
+        return displayGroupTitle(a).localeCompare(displayGroupTitle(b))
+      }),
+    }))
+    .sort((a, b) => {
+      const orderA = subjectOrderMap[a.subject] ?? 999
+      const orderB = subjectOrderMap[b.subject] ?? 999
+      if (orderA !== orderB) return orderA - orderB
+      return a.label.localeCompare(b.label)
+    })
+})
 
 const normalizedManagementPayload = (payload = {}) => {
   const groups = mergeGroups(payload.groups || payload.homework_groups || [])
@@ -821,8 +876,6 @@ const gradeSubmission = async (submission) => {
   }
 }
 
-const planContent = (plan) => plan.content || plan.assignment_content || plan.description || '暂无作业说明'
-
 onMounted(async () => {
   if (isParent.value) {
     await loadStudents()
@@ -1152,228 +1205,238 @@ onMounted(async () => {
         </div>
       </template>
 
-      <el-empty v-if="!homeworkGroups.length" :description="isParent ? '这一天还没有作业分组' : '今天还没有识别到作业'" />
+      <el-empty v-if="!homeworkSubjectSections.length" :description="isParent ? '这一天还没有作业分组' : '今天还没有识别到作业'" />
       <div v-else class="homework-board">
         <el-card
-          v-for="group in homeworkGroups"
-          :key="group.group_key"
+          v-for="section in homeworkSubjectSections"
+          :key="section.subject"
           shadow="never"
-          class="homework-group"
-          :class="{ 'is-dropping': isParent && hoverPlanId && group.plan_ids.includes(hoverPlanId) }"
+          class="homework-subject"
         >
-          <div class="homework-group__header">
-            <div class="homework-group__copy">
-              <div class="homework-group__title">{{ displayGroupTitle(group) }}</div>
-              <div class="homework-group__meta">{{ displayGroupSubtitle(group) }} · {{ groupDate(group) }}</div>
+          <div class="homework-subject__header">
+            <div>
+              <div class="homework-subject__title">{{ section.label }}</div>
+              <div class="homework-subject__meta">
+                {{ section.planCount }} 项作业 · {{ section.imageCount }} 张图片
+                <span v-if="section.submissionCount"> · {{ section.submissionCount }} 份提交</span>
+              </div>
             </div>
-            <div class="homework-group__actions">
-              <el-tag :type="groupStatusTone(group)">{{ groupStatusText(group) }}</el-tag>
-              <el-button
-                v-if="isParent && group.plans.length"
-                type="success"
-                plain
-                :loading="completingGroupKey === group.group_key"
-                @click="markGroupCompleted(group)"
-              >
-                手动完成
-              </el-button>
-              <el-button
-                v-if="isParent && group.plans.length"
-                type="danger"
-                plain
-                :loading="deletingGroupKey === group.group_key"
-                @click="deleteGroup(group)"
-              >
-                删除作业
-              </el-button>
+            <div class="homework-subject__badges">
+              <el-tag size="small" effect="plain">{{ section.groups.length }} 条记录</el-tag>
+              <el-tag v-if="section.completedCount" size="small" type="success" effect="plain">
+                {{ section.completedCount }} 条已完成
+              </el-tag>
             </div>
           </div>
 
-          <div v-if="isParent && group.plans.length" class="homework-group__toolbar">
-            <el-select
-              v-model="groupSubjectDrafts[group.group_key]"
-              class="homework-group__subject-input"
-              size="small"
-              placeholder="选择学科"
-            >
-              <el-option v-for="option in subjectOptions" :key="option.value" :label="option.label" :value="option.value" />
-            </el-select>
-            <el-input
-              v-model="groupTitleDrafts[group.group_key]"
-              class="homework-group__name-input"
-              size="small"
-              placeholder="编辑作业名称"
-            />
-            <el-button
-              size="small"
-              type="primary"
-              :loading="savingGroupKey === group.group_key"
-              @click="saveGroupMeta(group)"
-            >
-              保存作业
-            </el-button>
-          </div>
-
-          <div class="homework-group__content">{{ displayGroupContent(group) }}</div>
-
-          <div v-if="group.plans.length" class="homework-plan-list">
+          <div class="homework-subject__list">
             <div
-              v-for="plan in group.plans"
-              :key="plan.id"
-              class="homework-plan"
-              :class="{ 'is-drop-target': isParent && draggingImage && hoverPlanId === plan.id }"
-              @dragenter.prevent="isParent && (hoverPlanId = plan.id)"
-              @dragleave="isParent && (hoverPlanId = hoverPlanId === plan.id ? null : hoverPlanId)"
-              @dragover.prevent="isParent"
-              @drop.prevent="isParent && dropImageOnPlan(group, plan)"
-              @click="isParent && clickPlanForPickedImage(group, plan)"
+              v-for="group in section.groups"
+              :key="group.group_key"
+              class="homework-entry"
+              :class="{ 'is-dropping': isParent && hoverPlanId && group.plan_ids.includes(hoverPlanId) }"
             >
-              <div class="homework-plan__head">
-                <div>
-                  <div class="homework-plan__title">{{ plan.title || '未命名作业' }}</div>
-                  <div class="homework-plan__meta">{{ displaySubjectLabel(plan.subject, '综合') }} · {{ plan.assignment_type || 'written' }}</div>
+              <div class="homework-entry__head">
+                <div class="homework-entry__copy">
+                  <div class="homework-entry__title">{{ displayGroupTitle(group) }}</div>
+                  <div class="homework-entry__meta">{{ compactGroupMeta(group) }}</div>
                 </div>
-                <div class="homework-plan__actions">
-                  <el-tag size="small" :type="plan.status === 'completed' ? 'success' : 'warning'">
-                    {{ formatPlanStatus(plan.status) }}
-                  </el-tag>
-                  <el-button size="small" text>拖拽图片到这里</el-button>
-                </div>
-              </div>
-              <div class="homework-plan__content">{{ planContent(plan) }}</div>
-            </div>
-          </div>
-
-            <div class="homework-image-grid">
-              <div
-                v-for="(image, index) in groupImages(group)"
-                :key="`${group.group_key}-${image.submission_id || 's'}-${image.image_index ?? index}`"
-                class="homework-image-grid__item"
-                :class="{
-                  'is-active': isParent && draggingImage && draggingImage.submission_id === image.submission_id && draggingImage.image_index === image.image_index,
-                  'is-draggable': isParent,
-                  'is-static': !isParent,
-                }"
-                :draggable="isParent"
-                @dragstart="isParent && startDragImage(image)"
-                @dragend="isParent && endDragImage()"
-                @click="isParent ? startDragImage(image) : openImagePreview(group, index)"
-              >
-                <el-image
-                  :src="image.image_url"
-                  fit="cover"
-                  class="homework-image-grid__thumb"
-              >
-                <template #error>
-                  <div class="image-strip__fallback">
-                    <div class="image-strip__fallback-title">图片无法预览</div>
-                    <a class="image-strip__fallback-link" :href="image.image_url" target="_blank" rel="noreferrer">打开原图</a>
-                  </div>
-                </template>
-              </el-image>
-              <div class="homework-image-grid__actions">
-                <el-button
-                  size="small"
-                  circle
-                  :icon="ZoomIn"
-                  class="homework-image-grid__icon-button homework-image-grid__preview"
-                  aria-label="放大图片"
-                  title="放大图片"
-                  @click.stop="openImagePreview(group, index)"
-                >
-                  放大
-                </el-button>
-                <el-button
-                  v-if="isParent"
-                  size="small"
-                  circle
-                  :icon="Delete"
-                  class="homework-image-grid__icon-button homework-image-grid__delete"
-                  aria-label="删除图片"
-                  title="删除图片"
-                  :loading="deletingImageKey === `${image.submission_id || image.submissionId}-${image.image_index}`"
-                  @click.stop="removeGroupImage(group, image)"
-                >
-                  删除
-                </el-button>
-              </div>
-            </div>
-          </div>
-
-          <div class="homework-group__footer">
-            <span>图片 {{ group.image_count || 0 }} 张</span>
-            <span>提交 {{ group.submission_count || 0 }} 份</span>
-            <span v-if="isParent && draggingImage">已选中图片，点一下目标作业项即可归类</span>
-          </div>
-
-          <div v-if="group.submissions.length" class="submission-review-list">
-            <div class="submission-review-list__head">
-              <div class="submission-review-list__title">AI 批改与提交记录</div>
-              <div class="submission-review-list__hint">完成登记后可在这里发起批改，并查看错题生成情况。</div>
-            </div>
-
-            <div class="submission-review-list__grid">
-              <el-card
-                v-for="submission in group.submissions"
-                :key="submission.id"
-                shadow="never"
-                class="submission-review-card"
-              >
-                <div class="submission-review-card__header">
-                  <div>
-                    <div class="submission-review-card__title">{{ submission.plan_title || displayGroupTitle(group) }}</div>
-                    <div class="submission-review-card__meta">{{ formatDateTime(submission.created_at) }}</div>
-                  </div>
-                  <div class="submission-review-card__tags">
-                    <el-tag size="small" :type="submissionStatusTone(submission)">{{ formatSubmissionStatus(submission) }}</el-tag>
-                    <el-tag v-if="submission.score !== null && submission.score !== undefined" size="small" type="danger">
-                      {{ submission.score }} 分
-                    </el-tag>
-                  </div>
-                </div>
-
-                <div v-if="submissionGradeSummary(submission)" class="submission-review-card__stats">
-                  <span>总分 {{ submissionGradeSummary(submission).score }}</span>
-                  <span>{{ submissionGradeSummary(submission).correct_count }}/{{ submissionGradeSummary(submission).total_questions }} 正确</span>
-                  <span>错题 {{ submissionGradeSummary(submission).wrong_count }}</span>
-                </div>
-
-                <div class="submission-review-card__feedback">
-                  {{ submission.feedback || submissionStatusHint(submission) }}
-                </div>
-
-                <div v-if="submissionWrongQuestions(submission).length" class="submission-review-card__question-list">
-                  <div
-                    v-for="(question, questionIndex) in submissionWrongQuestions(submission)"
-                    :key="`${submission.id}-${questionIndex}`"
-                    class="submission-review-card__question"
-                  >
-                    <div class="submission-review-card__question-index">
-                      {{ question.question_number || `第${questionIndex + 1}题` }}
-                    </div>
-                    <div class="submission-review-card__question-title">{{ question.question_text || 'AI 识别到一道错题' }}</div>
-                    <div class="submission-review-card__question-answer">学生答案：{{ question.student_answer || '-' }}</div>
-                    <div class="submission-review-card__question-answer">正确答案：{{ question.correct_answer || '-' }}</div>
-                    <div class="submission-review-card__question-analysis">{{ question.analysis || '暂无分析' }}</div>
-                  </div>
-                </div>
-
-                <div v-if="submissionWrongQuestionCount(submission)" class="submission-review-card__wrong">
-                  已整理 {{ submissionWrongQuestionCount(submission) }} 道错题，可在下方错题区查看。
-                </div>
-
-                <div v-if="isParent" class="submission-review-card__actions">
+                <div class="homework-entry__actions">
+                  <el-tag size="small" :type="groupStatusTone(group)">{{ groupStatusText(group) }}</el-tag>
                   <el-button
+                    v-if="isParent && group.plans.length"
                     size="small"
-                    type="primary"
+                    type="success"
                     plain
-                    :loading="gradingSubmissionId === submission.id"
-                    @click="gradeSubmission(submission)"
+                    :loading="completingGroupKey === group.group_key"
+                    @click="markGroupCompleted(group)"
                   >
-                    {{ submission.grading_status === 'graded' || submission.grading_status === 'reviewed' ? '重新 AI 批改' : '开始 AI 批改' }}
+                    手动完成
+                  </el-button>
+                  <el-button
+                    v-if="isParent && group.plans.length"
+                    size="small"
+                    type="danger"
+                    plain
+                    :loading="deletingGroupKey === group.group_key"
+                    @click="deleteGroup(group)"
+                  >
+                    删除
                   </el-button>
                 </div>
-              </el-card>
+              </div>
+
+              <div v-if="isParent && group.plans.length" class="homework-entry__toolbar">
+                <el-select
+                  v-model="groupSubjectDrafts[group.group_key]"
+                  class="homework-group__subject-input"
+                  size="small"
+                  placeholder="选择学科"
+                >
+                  <el-option v-for="option in subjectOptions" :key="option.value" :label="option.label" :value="option.value" />
+                </el-select>
+                <el-input
+                  v-model="groupTitleDrafts[group.group_key]"
+                  class="homework-group__name-input"
+                  size="small"
+                  placeholder="编辑作业名称"
+                />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="savingGroupKey === group.group_key"
+                  @click="saveGroupMeta(group)"
+                >
+                  保存
+                </el-button>
+              </div>
+
+              <div v-if="group.plans.length" class="homework-plan-chip-list">
+                <button
+                  v-for="plan in group.plans"
+                  :key="plan.id"
+                  type="button"
+                  class="homework-plan-chip"
+                  :class="{ 'is-drop-target': isParent && draggingImage && hoverPlanId === plan.id }"
+                  @dragenter.prevent="isParent && (hoverPlanId = plan.id)"
+                  @dragleave="isParent && (hoverPlanId = hoverPlanId === plan.id ? null : hoverPlanId)"
+                  @dragover.prevent="isParent"
+                  @drop.prevent="isParent && dropImageOnPlan(group, plan)"
+                  @click="isParent && clickPlanForPickedImage(group, plan)"
+                >
+                  <span class="homework-plan-chip__title">{{ plan.title || '未命名作业' }}</span>
+                  <span class="homework-plan-chip__meta">{{ formatPlanStatus(plan.status) }}</span>
+                </button>
+              </div>
+
+              <div class="homework-entry__body">
+                <div class="homework-image-grid">
+                  <div
+                    v-for="(image, index) in groupImages(group)"
+                    :key="`${group.group_key}-${image.submission_id || 's'}-${image.image_index ?? index}`"
+                    class="homework-image-grid__item"
+                    :class="{
+                      'is-active': isParent && draggingImage && draggingImage.submission_id === image.submission_id && draggingImage.image_index === image.image_index,
+                      'is-draggable': isParent,
+                      'is-static': !isParent,
+                    }"
+                    :draggable="isParent"
+                    @dragstart="isParent && startDragImage(image)"
+                    @dragend="isParent && endDragImage()"
+                    @click="isParent ? startDragImage(image) : openImagePreview(group, index)"
+                  >
+                    <el-image
+                      :src="image.image_url"
+                      fit="cover"
+                      class="homework-image-grid__thumb"
+                    >
+                      <template #error>
+                        <div class="image-strip__fallback">
+                          <div class="image-strip__fallback-title">图片无法预览</div>
+                          <a class="image-strip__fallback-link" :href="image.image_url" target="_blank" rel="noreferrer">打开原图</a>
+                        </div>
+                      </template>
+                    </el-image>
+                    <div class="homework-image-grid__actions">
+                      <el-button
+                        size="small"
+                        circle
+                        :icon="ZoomIn"
+                        class="homework-image-grid__icon-button homework-image-grid__preview"
+                        aria-label="放大图片"
+                        title="放大图片"
+                        @click.stop="openImagePreview(group, index)"
+                      >
+                        放大
+                      </el-button>
+                      <el-button
+                        v-if="isParent"
+                        size="small"
+                        circle
+                        :icon="Delete"
+                        class="homework-image-grid__icon-button homework-image-grid__delete"
+                        aria-label="删除图片"
+                        title="删除图片"
+                        :loading="deletingImageKey === `${image.submission_id || image.submissionId}-${image.image_index}`"
+                        @click.stop="removeGroupImage(group, image)"
+                      >
+                        删除
+                      </el-button>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-if="group.submissions.length" class="submission-review-list homework-entry__reviews">
+                  <div class="submission-review-list__head">
+                    <div class="submission-review-list__title">AI 批改与提交记录</div>
+                    <div class="submission-review-list__hint">完成登记后可在这里发起批改并查看错题。</div>
+                  </div>
+
+                  <div class="submission-review-list__grid">
+                    <el-card
+                      v-for="submission in group.submissions"
+                      :key="submission.id"
+                      shadow="never"
+                      class="submission-review-card"
+                    >
+                      <div class="submission-review-card__header">
+                        <div>
+                          <div class="submission-review-card__title">{{ submission.plan_title || displayGroupTitle(group) }}</div>
+                          <div class="submission-review-card__meta">{{ formatDateTime(submission.created_at) }}</div>
+                        </div>
+                        <div class="submission-review-card__tags">
+                          <el-tag size="small" :type="submissionStatusTone(submission)">{{ formatSubmissionStatus(submission) }}</el-tag>
+                          <el-tag v-if="submission.score !== null && submission.score !== undefined" size="small" type="danger">
+                            {{ submission.score }} 分
+                          </el-tag>
+                        </div>
+                      </div>
+
+                      <div v-if="submissionGradeSummary(submission)" class="submission-review-card__stats">
+                        <span>总分 {{ submissionGradeSummary(submission).score }}</span>
+                        <span>{{ submissionGradeSummary(submission).correct_count }}/{{ submissionGradeSummary(submission).total_questions }} 正确</span>
+                        <span>错题 {{ submissionGradeSummary(submission).wrong_count }}</span>
+                      </div>
+
+                      <div class="submission-review-card__feedback">
+                        {{ submission.feedback || submissionStatusHint(submission) }}
+                      </div>
+
+                      <div v-if="submissionWrongQuestions(submission).length" class="submission-review-card__question-list">
+                        <div
+                          v-for="(question, questionIndex) in submissionWrongQuestions(submission)"
+                          :key="`${submission.id}-${questionIndex}`"
+                          class="submission-review-card__question"
+                        >
+                          <div class="submission-review-card__question-index">
+                            {{ question.question_number || `第${questionIndex + 1}题` }}
+                          </div>
+                          <div class="submission-review-card__question-title">{{ question.question_text || 'AI 识别到一道错题' }}</div>
+                          <div class="submission-review-card__question-answer">学生答案：{{ question.student_answer || '-' }}</div>
+                          <div class="submission-review-card__question-answer">正确答案：{{ question.correct_answer || '-' }}</div>
+                          <div class="submission-review-card__question-analysis">{{ question.analysis || '暂无分析' }}</div>
+                        </div>
+                      </div>
+
+                      <div v-if="submissionWrongQuestionCount(submission)" class="submission-review-card__wrong">
+                        已整理 {{ submissionWrongQuestionCount(submission) }} 道错题，可在下方错题区查看。
+                      </div>
+
+                      <div v-if="isParent" class="submission-review-card__actions">
+                        <el-button
+                          size="small"
+                          type="primary"
+                          plain
+                          :loading="gradingSubmissionId === submission.id"
+                          @click="gradeSubmission(submission)"
+                        >
+                          {{ submission.grading_status === 'graded' || submission.grading_status === 'reviewed' ? '重新 AI 批改' : '开始 AI 批改' }}
+                        </el-button>
+                      </div>
+                    </el-card>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </el-card>

@@ -17,6 +17,7 @@ const previewVisible = ref(false)
 const previewAsset = ref(null)
 const previewTitle = ref('')
 const serverStages = ref([])
+const brokenAssetMap = reactive({})
 
 const inventoryData = reactive({
   items: [],
@@ -126,6 +127,12 @@ const registryCounts = computed(() => ({
   bosses: FANREN_ASSET_REGISTRY.bosses.length,
   skills: FANREN_ASSET_REGISTRY.skills.length,
   artifacts: FANREN_ASSET_REGISTRY.artifacts.length,
+  references: [
+    FANREN_ASSET_REGISTRY.hero,
+    ...FANREN_ASSET_REGISTRY.bosses,
+    ...FANREN_ASSET_REGISTRY.skills,
+    ...FANREN_ASSET_REGISTRY.artifacts,
+  ].filter((item) => item.status === 'reference').length,
 }))
 
 const currentRealm = computed(() => {
@@ -235,8 +242,10 @@ function normalizeSources(items = []) {
 function normalizeBattleHistory(items = []) {
   return items.map((item, index) => ({
     title: item.title || item.battle_name || `挑战 ${index + 1}`,
-    boss: item.boss || item.boss_name || '',
-    result: item.result || item.status || '未知',
+    boss: typeof item.boss === 'object'
+      ? item.boss?.name || item.boss_name || ''
+      : (item.boss || item.boss_name || ''),
+    result: item.summary || item.result || item.status || '未知',
     damage: Number(item.damage || item.dealt_damage || 0),
     spend: Number(item.spend || item.mana_spent || 0),
     reward: item.reward || item.drop_summary || '',
@@ -292,11 +301,21 @@ function applyOverviewPayload(payload = {}) {
   }
 
   if (payload.battle) {
+    const battleBoss = typeof payload.battle.boss === 'object'
+      ? payload.battle.boss?.name || payload.battle.boss_name || battleState.boss
+      : (payload.battle.boss || payload.battle.boss_name || battleState.boss)
+    const rawBattleResult = payload.battle.result || payload.battle.summary || battleState.result
+    const battleResult = rawBattleResult === 'victory'
+      ? `成功击破 ${battleBoss}。`
+      : rawBattleResult === 'defeat'
+        ? `未能完全击破 ${battleBoss}，但已经积累了斗法心得。`
+        : rawBattleResult
+
     Object.assign(battleState, {
       mode: payload.battle.mode || 'backend',
       title: payload.battle.title || '挑战已结算',
-      boss: payload.battle.boss || payload.battle.boss_name || battleState.boss,
-      result: payload.battle.result || payload.battle.summary || battleState.result,
+      boss: battleBoss,
+      result: battleResult,
       damage: Number(payload.battle.damage || 0),
       spend: Number(payload.battle.spend || 0),
       reward: Number(payload.battle.reward || 0),
@@ -398,6 +417,18 @@ function closePreview() {
 
 function stageToneClass(stage) {
   return `tone-${stage?.tone || 'jade'}`
+}
+
+function assetImageReady(asset) {
+  if (!asset?.src) return false
+  const key = asset.key || asset.name || asset.title
+  return !brokenAssetMap[key]
+}
+
+function markAssetBroken(asset) {
+  const key = asset?.key || asset?.name || asset?.title
+  if (!key) return
+  brokenAssetMap[key] = true
 }
 
 function runDemoChallenge() {
@@ -565,8 +596,8 @@ onMounted(loadFanrenOverview)
       <div class="fanren-hero__visual">
         <button class="fanren-art-card fanren-art-card--hero" type="button" @click="openAssetPreview(heroAsset, '主角素材')">
           <div class="fanren-art-card__backdrop" :class="`tone-${heroAsset.tone}`" />
-          <template v-if="heroAsset.src">
-            <img :src="heroAsset.src" :alt="heroAsset.name" class="fanren-art-card__img" />
+          <template v-if="assetImageReady(heroAsset)">
+            <img :src="heroAsset.src" :alt="heroAsset.name" class="fanren-art-card__img" @error="markAssetBroken(heroAsset)" />
           </template>
           <template v-else>
             <div class="fanren-art-card__glyph">{{ heroAsset.glyph }}</div>
@@ -596,6 +627,10 @@ onMounted(loadFanrenOverview)
             <div class="fanren-register-chip">
               <strong>{{ registryCounts.artifacts }}</strong>
               <span>法器</span>
+            </div>
+            <div class="fanren-register-chip">
+              <strong>{{ registryCounts.references }}</strong>
+              <span>参考卡面</span>
             </div>
           </div>
         </div>
@@ -688,8 +723,8 @@ onMounted(loadFanrenOverview)
               <strong>{{ selectedBossAsset?.name || selectedStage?.featuredBoss || '隐藏 Boss' }}</strong>
             </div>
             <div class="fanren-stage-portrait__body" :class="`tone-${selectedBossAsset?.tone || selectedStage?.tone || 'jade'}`">
-              <template v-if="selectedBossAsset?.src">
-                <img :src="selectedBossAsset.src" :alt="selectedBossAsset.name" />
+              <template v-if="assetImageReady(selectedBossAsset)">
+                <img :src="selectedBossAsset.src" :alt="selectedBossAsset.name" @error="markAssetBroken(selectedBossAsset)" />
               </template>
               <template v-else>
                 <div class="fanren-stage-portrait__glyph">{{ selectedBossAsset?.glyph || selectedStage?.glyph || '界' }}</div>
@@ -783,8 +818,8 @@ onMounted(loadFanrenOverview)
 
         <button class="fanren-loadout-card" type="button" @click="openAssetPreview(selectedSkillAsset, '功法预览')">
           <div class="fanren-loadout-card__art" :class="`tone-${selectedSkillAsset?.tone || 'jade'}`">
-            <template v-if="selectedSkillAsset?.src">
-              <img :src="selectedSkillAsset.src" :alt="selectedSkillAsset.name" />
+            <template v-if="assetImageReady(selectedSkillAsset)">
+              <img :src="selectedSkillAsset.src" :alt="selectedSkillAsset.name" @error="markAssetBroken(selectedSkillAsset)" />
             </template>
             <template v-else>
               <div class="fanren-loadout-card__glyph">{{ selectedSkillAsset?.glyph || '法' }}</div>
@@ -816,8 +851,8 @@ onMounted(loadFanrenOverview)
 
         <button class="fanren-loadout-card" type="button" @click="openAssetPreview(primaryArtifactAsset, '法器预览')">
           <div class="fanren-loadout-card__art tone-gold">
-            <template v-if="primaryArtifactAsset?.src">
-              <img :src="primaryArtifactAsset.src" :alt="primaryArtifactAsset.name" />
+            <template v-if="assetImageReady(primaryArtifactAsset)">
+              <img :src="primaryArtifactAsset.src" :alt="primaryArtifactAsset.name" @error="markAssetBroken(primaryArtifactAsset)" />
             </template>
             <template v-else>
               <div class="fanren-loadout-card__glyph">{{ primaryArtifactAsset?.glyph || '器' }}</div>
@@ -849,8 +884,8 @@ onMounted(loadFanrenOverview)
 
         <button class="fanren-loadout-card" type="button" @click="openAssetPreview(secondaryArtifactAsset, '法器预览')">
           <div class="fanren-loadout-card__art tone-sky">
-            <template v-if="secondaryArtifactAsset?.src">
-              <img :src="secondaryArtifactAsset.src" :alt="secondaryArtifactAsset.name" />
+            <template v-if="assetImageReady(secondaryArtifactAsset)">
+              <img :src="secondaryArtifactAsset.src" :alt="secondaryArtifactAsset.name" @error="markAssetBroken(secondaryArtifactAsset)" />
             </template>
             <template v-else>
               <div class="fanren-loadout-card__glyph">{{ secondaryArtifactAsset?.glyph || '器' }}</div>
@@ -908,8 +943,8 @@ onMounted(loadFanrenOverview)
     <el-dialog v-model="previewVisible" :title="previewTitle" width="520px" @close="closePreview">
       <div v-if="previewAsset" class="fanren-preview">
         <div class="fanren-preview__card" :class="`tone-${previewAsset.tone || 'jade'}`">
-          <template v-if="previewAsset.src">
-            <img :src="previewAsset.src" :alt="previewAsset.name" />
+          <template v-if="assetImageReady(previewAsset)">
+            <img :src="previewAsset.src" :alt="previewAsset.name" @error="markAssetBroken(previewAsset)" />
           </template>
           <template v-else>
             <div class="fanren-preview__glyph">{{ previewAsset.glyph }}</div>
@@ -919,6 +954,8 @@ onMounted(loadFanrenOverview)
         <div class="fanren-preview__meta">
           <div class="fanren-preview__name">{{ previewAsset.name }}</div>
           <div class="fanren-preview__summary">{{ previewAsset.summary || previewAsset.title }}</div>
+          <div class="fanren-preview__summary">素材状态：{{ previewAsset.status || 'placeholder' }}</div>
+          <div class="fanren-preview__summary">{{ previewAsset.sourceNote || '当前还没有补充来源说明。' }}</div>
           <div class="fanren-preview__keyword">{{ previewAsset.searchKeyword }}</div>
         </div>
       </div>
