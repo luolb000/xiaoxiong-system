@@ -600,6 +600,10 @@ body {
   flex-wrap: wrap;
 }
 
+.homework-group__subject-input {
+  width: 140px;
+}
+
 .homework-group__name-input {
   flex: 1 1 280px;
 }
@@ -1542,7 +1546,7 @@ body {
 
 .fanren-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(320px, 0.82fr);
+  grid-template-columns: minmax(0, 1.22fr) minmax(300px, 0.78fr);
   gap: 20px;
   padding: 28px;
   border-radius: 30px;
@@ -1676,6 +1680,7 @@ body {
   display: grid;
   gap: 14px;
   align-content: start;
+  justify-items: center;
 }
 
 .fanren-art-card {
@@ -1689,6 +1694,11 @@ body {
   position: relative;
   cursor: pointer;
   color: inherit;
+}
+
+.fanren-art-card--hero {
+  max-width: 520px;
+  min-height: 312px;
 }
 
 .fanren-art-card__backdrop {
@@ -2083,6 +2093,8 @@ body {
 
 .fanren-stage-portrait {
   width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
   border: none;
   padding: 0;
   border-radius: 22px;
@@ -2117,7 +2129,7 @@ body {
 }
 
 .fanren-stage-portrait__body {
-  min-height: 180px;
+  min-height: 152px;
   position: relative;
   display: grid;
   place-items: center;

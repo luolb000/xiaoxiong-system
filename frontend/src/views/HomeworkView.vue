@@ -15,6 +15,8 @@ const savingGroupKey = ref(null)
 const completingGroupKey = ref(null)
 const gradingSubmissionId = ref(null)
 const confirmingSubmissionId = ref(null)
+const creatingManualPlan = ref(false)
+const deletingGroupKey = ref(null)
 const deletingImageKey = ref('')
 
 const today = new Date().toISOString().split('T')[0]
@@ -36,6 +38,7 @@ const dashboard = ref({
 })
 
 const groupTitleDrafts = reactive({})
+const groupSubjectDrafts = reactive({})
 const imageViewer = reactive({
   visible: false,
   images: [],
@@ -50,6 +53,12 @@ const pendingConfirmDialog = reactive({
   imageUrls: [],
   subjects: [],
 })
+const manualPlanDialog = reactive({
+  visible: false,
+  userId: null,
+  date: '',
+  subjects: [],
+})
 
 const subjectOptions = [
   { label: '语文', value: 'chinese' },
@@ -57,6 +66,18 @@ const subjectOptions = [
   { label: '英语', value: 'english' },
   { label: '综合', value: 'general' },
 ]
+
+const subjectLabelMap = Object.fromEntries(subjectOptions.map((item) => [item.value, item.label]))
+const cleanSubjectLabelMap = {
+  chinese: '语文',
+  math: '数学',
+  english: '英语',
+  general: '综合',
+  '璇枃': '语文',
+  '鏁板': '数学',
+  '鑻辫': '英语',
+  '缁煎悎': '综合',
+}
 
 const isParent = computed(() => auth.user?.role === 'parent' || auth.user?.role === 'admin')
 const isTodaySelected = computed(() => filters.date === today)
@@ -90,6 +111,18 @@ const toArray = (value) => (Array.isArray(value) ? value : [])
 const safeString = (value, fallback = '') => {
   const text = String(value || '').trim()
   return text || fallback
+}
+
+const displaySubjectLabel = (value, fallback = '综合') => {
+  const subject = safeString(value)
+  if (!subject) return cleanSubjectLabelMap[fallback] || fallback || '综合'
+  return cleanSubjectLabelMap[subject] || subjectLabelMap[subject] || subject
+}
+
+const formatSubjectLabel = (value, fallback = '综合') => {
+  const subject = safeString(value)
+  if (!subject) return fallback
+  return subjectLabelMap[subject] || subject
 }
 
 const buildGroupFallbackKey = (group = {}) => {
@@ -256,12 +289,23 @@ const groupStatusText = (group = {}) => formatPlanStatus(group.status)
 const groupTitle = (group = {}) => safeString(group.title || group.plan_title || group.subject || '未命名作业', '未命名作业')
 
 const groupSubtitle = (group = {}) => {
-  const subject = safeString(group.subject || 'general', 'general')
+  const subject = displaySubjectLabel(group.subject, '综合')
   const countText = `${group.plan_count || 0} 项作业 · ${group.image_count || 0} 张图片`
-  return `${subject} 路 ${countText}`
+  return `${subject} · ${countText}`
 }
 
 const groupContent = (group = {}) => safeString(group.content || group.plan_content || '', '暂无作业说明')
+
+const displayGroupTitle = (group = {}) =>
+  safeString(group.title || group.plan_title || displaySubjectLabel(group.subject, '综合'), '未命名作业')
+
+const displayGroupSubtitle = (group = {}) => {
+  const subject = displaySubjectLabel(group.subject, '综合')
+  const countText = `${group.plan_count || 0} 项作业 · ${group.image_count || 0} 张图片`
+  return `${subject} · ${countText}`
+}
+
+const displayGroupContent = (group = {}) => safeString(group.content || group.plan_content || '', '暂无作业说明')
 
 const groupImages = (group = {}) => toArray(group.image_items).map(normalizeGroupItem)
 const previewImages = (group = {}) => groupImages(group).map((image) => image.image_url).filter(Boolean)
@@ -307,7 +351,8 @@ const loadStudents = async () => {
 const syncGroupDrafts = (groups = []) => {
   for (const group of groups) {
     if (!group.plans.length) continue
-    groupTitleDrafts[group.group_key] = groupTitle(group)
+    groupTitleDrafts[group.group_key] = displayGroupTitle(group)
+    groupSubjectDrafts[group.group_key] = safeString(group.subject || groupPrimaryPlan(group)?.subject, 'general')
   }
 }
 
@@ -438,8 +483,8 @@ const removePendingItem = (subjectIndex, itemIndex) => {
   }
 }
 
-const submitPendingConfirmation = async () => {
-  const subjects = pendingConfirmDialog.subjects
+const normalizeDraftSubjects = (subjects = []) =>
+  subjects
     .map((subject) => ({
       subject: safeString(subject.subject, 'general'),
       items: toArray(subject.items)
@@ -451,6 +496,9 @@ const submitPendingConfirmation = async () => {
         .filter((item) => item.title || item.content),
     }))
     .filter((subject) => subject.items.length)
+
+const submitPendingConfirmation = async () => {
+  const subjects = normalizeDraftSubjects(pendingConfirmDialog.subjects)
 
   if (!pendingConfirmDialog.submissionId || !pendingConfirmDialog.userId) {
     ElMessage.error('待确认记录缺少必要信息')
@@ -479,7 +527,72 @@ const submitPendingConfirmation = async () => {
   }
 }
 
-const saveGroupTitle = async (group) => {
+const openManualPlanDialog = () => {
+  manualPlanDialog.userId = filters.user_id || auth.user?.id || null
+  manualPlanDialog.date = filters.date
+  manualPlanDialog.subjects = [createPendingDraftSubject()]
+  manualPlanDialog.visible = true
+}
+
+const closeManualPlanDialog = () => {
+  manualPlanDialog.visible = false
+  manualPlanDialog.userId = null
+  manualPlanDialog.date = ''
+  manualPlanDialog.subjects = []
+}
+
+const addManualSubject = () => {
+  manualPlanDialog.subjects.push(createPendingDraftSubject())
+}
+
+const removeManualSubject = (subjectIndex) => {
+  manualPlanDialog.subjects.splice(subjectIndex, 1)
+  if (!manualPlanDialog.subjects.length) {
+    manualPlanDialog.subjects.push(createPendingDraftSubject())
+  }
+}
+
+const addManualItem = (subjectIndex) => {
+  manualPlanDialog.subjects[subjectIndex]?.items.push(createPendingDraftItem())
+}
+
+const removeManualItem = (subjectIndex, itemIndex) => {
+  const items = manualPlanDialog.subjects[subjectIndex]?.items || []
+  items.splice(itemIndex, 1)
+  if (!items.length) {
+    items.push(createPendingDraftItem())
+  }
+}
+
+const submitManualPlan = async () => {
+  const subjects = normalizeDraftSubjects(manualPlanDialog.subjects)
+  if (!manualPlanDialog.userId) {
+    ElMessage.error('缺少学生信息，暂时无法添加作业')
+    return
+  }
+  if (!subjects.length) {
+    ElMessage.warning('请至少添加一条作业')
+    return
+  }
+
+  creatingManualPlan.value = true
+  try {
+    await api.post('/homework-ai/plans', {
+      user_id: manualPlanDialog.userId,
+      date: manualPlanDialog.date || filters.date,
+      subjects,
+    })
+    ElMessage.success('作业已添加')
+    closeManualPlanDialog()
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '添加作业失败')
+  } finally {
+    creatingManualPlan.value = false
+  }
+}
+
+const saveGroupMeta = async (group) => {
   const primaryPlan = groupPrimaryPlan(group)
   if (!primaryPlan) {
     ElMessage.info('这组作业暂时没有可编辑的计划项')
@@ -487,23 +600,58 @@ const saveGroupTitle = async (group) => {
   }
 
   const title = safeString(groupTitleDrafts[group.group_key], '')
+  const subject = safeString(groupSubjectDrafts[group.group_key], '')
   if (!title) {
     ElMessage.warning('请输入作业名称')
+    return
+  }
+  if (!subject) {
+    ElMessage.warning('请选择学科')
     return
   }
 
   savingGroupKey.value = group.group_key
   try {
     await api.patch(`/homework-ai/plans/${primaryPlan.id}`, {
+      subject,
       title,
       content: primaryPlan.content || '',
     })
-    ElMessage.success('作业名称已更新')
+    ElMessage.success('作业信息已更新')
     await loadDashboard()
   } catch (error) {
-    ElMessage.error(error?.response?.data?.error || '更新作业名称失败')
+    ElMessage.error(error?.response?.data?.error || '更新作业信息失败')
   } finally {
     savingGroupKey.value = null
+  }
+}
+
+const deleteGroup = async (group) => {
+  const primaryPlan = groupPrimaryPlan(group)
+  if (!primaryPlan) {
+    ElMessage.info('这组作业暂时没有可删除的计划项')
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm('确认删除这组作业吗？删除后会从今日作业清单中移除。', '删除作业', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch (_) {
+    return
+  }
+
+  deletingGroupKey.value = group.group_key
+  try {
+    await api.delete(`/homework-ai/plans/${primaryPlan.id}`)
+    ElMessage.success('作业已删除')
+    await loadDashboard()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.error || '删除作业失败')
+  } finally {
+    deletingGroupKey.value = null
   }
 }
 
@@ -735,6 +883,9 @@ onMounted(async () => {
         <el-form-item>
           <el-button @click="loadDashboard">刷新</el-button>
         </el-form-item>
+        <el-form-item v-if="isParent">
+          <el-button type="primary" plain @click="openManualPlanDialog">手动添加作业</el-button>
+        </el-form-item>
         <el-form-item v-if="!isTodaySelected">
           <el-tag type="info">
             {{ isParent ? '当前查看历史日期，仅查看，不影响当天提交状态' : '当前查看历史日期' }}
@@ -801,12 +952,12 @@ onMounted(async () => {
 
                 <div v-if="book.linked_plans?.length" class="assignment-book-card__tags">
                   <el-tag v-for="plan in book.linked_plans" :key="`${book.submission_id}-${plan.id}`" size="small" effect="plain">
-                    {{ plan.subject_label || plan.subject || '综合' }} · {{ plan.title || '未命名作业' }}
+                    {{ displaySubjectLabel(plan.subject_label || plan.subject, '综合') }} · {{ plan.title || '未命名作业' }}
                   </el-tag>
                 </div>
                 <div v-else-if="book.recognized_subjects?.length" class="assignment-book-card__tags">
                   <el-tag v-for="subject in book.recognized_subjects" :key="`${book.submission_id}-${subject.subject}`" size="small" type="info" effect="plain">
-                    {{ subject.subject_label || subject.subject || '综合' }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
+                    {{ displaySubjectLabel(subject.subject_label || subject.subject, '综合') }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
                   </el-tag>
                 </div>
 
@@ -850,7 +1001,7 @@ onMounted(async () => {
                 <div class="management-item__meta">{{ item.reason || item.description || 'AI 识别后等待家长确认' }}</div>
                 <div v-if="item.recognized_subjects?.length" class="assignment-book-card__tags">
                   <el-tag v-for="subject in item.recognized_subjects" :key="`${item.submission_id}-${subject.subject}`" size="small" type="warning" effect="plain">
-                    {{ subject.subject_label || subject.subject || '综合' }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
+                    {{ displaySubjectLabel(subject.subject_label || subject.subject, '综合') }}{{ subject.items?.length ? ` · ${subject.items.length} 项` : '' }}
                   </el-tag>
                 </div>
                 <div class="management-item__actions">
@@ -909,7 +1060,7 @@ onMounted(async () => {
 
             <div v-if="book.linked_plans?.length" class="assignment-book-card__tags">
               <el-tag v-for="plan in book.linked_plans" :key="`${book.submission_id}-${plan.id}`" size="small" effect="plain">
-                {{ plan.subject_label || plan.subject || '综合' }} · {{ plan.title || '未命名作业' }}
+                {{ displaySubjectLabel(plan.subject_label || plan.subject, '综合') }} · {{ plan.title || '未命名作业' }}
               </el-tag>
             </div>
 
@@ -1012,8 +1163,8 @@ onMounted(async () => {
         >
           <div class="homework-group__header">
             <div class="homework-group__copy">
-              <div class="homework-group__title">{{ groupTitle(group) }}</div>
-              <div class="homework-group__meta">{{ groupSubtitle(group) }} · {{ groupDate(group) }}</div>
+              <div class="homework-group__title">{{ displayGroupTitle(group) }}</div>
+              <div class="homework-group__meta">{{ displayGroupSubtitle(group) }} · {{ groupDate(group) }}</div>
             </div>
             <div class="homework-group__actions">
               <el-tag :type="groupStatusTone(group)">{{ groupStatusText(group) }}</el-tag>
@@ -1026,10 +1177,27 @@ onMounted(async () => {
               >
                 手动完成
               </el-button>
+              <el-button
+                v-if="isParent && group.plans.length"
+                type="danger"
+                plain
+                :loading="deletingGroupKey === group.group_key"
+                @click="deleteGroup(group)"
+              >
+                删除作业
+              </el-button>
             </div>
           </div>
 
           <div v-if="isParent && group.plans.length" class="homework-group__toolbar">
+            <el-select
+              v-model="groupSubjectDrafts[group.group_key]"
+              class="homework-group__subject-input"
+              size="small"
+              placeholder="选择学科"
+            >
+              <el-option v-for="option in subjectOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
             <el-input
               v-model="groupTitleDrafts[group.group_key]"
               class="homework-group__name-input"
@@ -1040,13 +1208,13 @@ onMounted(async () => {
               size="small"
               type="primary"
               :loading="savingGroupKey === group.group_key"
-              @click="saveGroupTitle(group)"
+              @click="saveGroupMeta(group)"
             >
-              保存名称
+              保存作业
             </el-button>
           </div>
 
-          <div class="homework-group__content">{{ groupContent(group) }}</div>
+          <div class="homework-group__content">{{ displayGroupContent(group) }}</div>
 
           <div v-if="group.plans.length" class="homework-plan-list">
             <div
@@ -1063,7 +1231,7 @@ onMounted(async () => {
               <div class="homework-plan__head">
                 <div>
                   <div class="homework-plan__title">{{ plan.title || '未命名作业' }}</div>
-                  <div class="homework-plan__meta">{{ plan.subject || 'general' }} · {{ plan.assignment_type || 'written' }}</div>
+                  <div class="homework-plan__meta">{{ displaySubjectLabel(plan.subject, '综合') }} · {{ plan.assignment_type || 'written' }}</div>
                 </div>
                 <div class="homework-plan__actions">
                   <el-tag size="small" :type="plan.status === 'completed' ? 'success' : 'warning'">
@@ -1153,7 +1321,7 @@ onMounted(async () => {
               >
                 <div class="submission-review-card__header">
                   <div>
-                    <div class="submission-review-card__title">{{ submission.plan_title || groupTitle(group) }}</div>
+                    <div class="submission-review-card__title">{{ submission.plan_title || displayGroupTitle(group) }}</div>
                     <div class="submission-review-card__meta">{{ formatDateTime(submission.created_at) }}</div>
                   </div>
                   <div class="submission-review-card__tags">
@@ -1225,7 +1393,7 @@ onMounted(async () => {
       <el-empty v-if="!dashboard.wrongQuestions.length" description="今天还没有整理出的错题" />
       <div v-else class="wrong-grid">
         <el-card v-for="question in dashboard.wrongQuestions" :key="question.id" shadow="never" class="wrong-card">
-          <div class="wrong-card__subject">{{ question.subject || 'general' }}</div>
+          <div class="wrong-card__subject">{{ displaySubjectLabel(question.subject, '综合') }}</div>
           <div class="wrong-card__title">{{ question.question_text || '未命名错题' }}</div>
           <div class="wrong-card__answer">学生答案：{{ question.wrong_answer || '-' }}</div>
           <div class="wrong-card__answer">正确答案：{{ question.answer || '-' }}</div>
@@ -1283,6 +1451,7 @@ onMounted(async () => {
           <el-button text type="primary" @click="addPendingItem(subjectIndex)">+ 添加一项作业</el-button>
         </div>
       </div>
+      <el-button text type="primary" @click="addPendingSubject">+ 添加学科</el-button>
 
       <template #footer>
         <div class="pending-confirm-dialog__footer">
@@ -1293,6 +1462,59 @@ onMounted(async () => {
             @click="submitPendingConfirmation"
           >
             确认并替换今日作业
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+    <el-dialog
+      v-model="manualPlanDialog.visible"
+      title="手动添加今日作业"
+      width="760px"
+      class="pending-confirm-dialog"
+      destroy-on-close
+    >
+      <div class="pending-confirm-dialog__intro">
+        <div class="pending-confirm-dialog__title">补充 AI 没识别出来的作业</div>
+        <div class="pending-confirm-dialog__meta">保存后会直接进入当天正式作业清单。</div>
+      </div>
+
+      <div class="pending-confirm-dialog__subjects">
+        <div
+          v-for="(subject, subjectIndex) in manualPlanDialog.subjects"
+          :key="`manual-subject-${subjectIndex}`"
+          class="pending-confirm-dialog__subject-card"
+        >
+          <div class="pending-confirm-dialog__subject-head">
+            <el-select v-model="subject.subject" class="pending-confirm-dialog__subject-select">
+              <el-option v-for="option in subjectOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+            <el-button text type="danger" @click="removeManualSubject(subjectIndex)">删除学科</el-button>
+          </div>
+
+          <div
+            v-for="(item, itemIndex) in subject.items"
+            :key="`manual-subject-${subjectIndex}-item-${itemIndex}`"
+            class="pending-confirm-dialog__item-row"
+          >
+            <el-input v-model="item.title" placeholder="作业名，如：订签M2U2" />
+            <el-input v-model="item.content" placeholder="补充说明，可留空" />
+            <el-button text type="danger" @click="removeManualItem(subjectIndex, itemIndex)">删除</el-button>
+          </div>
+
+          <el-button text type="primary" @click="addManualItem(subjectIndex)">+ 添加一项作业</el-button>
+        </div>
+      </div>
+      <el-button text type="primary" @click="addManualSubject">+ 添加学科</el-button>
+
+      <template #footer>
+        <div class="pending-confirm-dialog__footer">
+          <el-button @click="closeManualPlanDialog">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="creatingManualPlan"
+            @click="submitManualPlan"
+          >
+            保存到今日作业
           </el-button>
         </div>
       </template>

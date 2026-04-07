@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const { randomUUID } = require('crypto');
 const { transaction, get, all } = require('../models/db');
 const { authMiddleware } = require('../middleware/auth');
@@ -20,7 +20,7 @@ function parseNonNegativeInt(value) {
 
 function ensureParent(req, res) {
   if (req.user.role !== 'parent' && req.user.role !== 'admin') {
-    res.status(403).json({ success: false, error: '权限不足' });
+    res.status(403).json({ success: false, error: '鏉冮檺涓嶈冻' });
     return false;
   }
   return true;
@@ -64,6 +64,14 @@ function formatSubjectLabel(subject) {
     english: '英语',
     general: '综合'
   }[String(subject || '').trim().toLowerCase()] || String(subject || '综合');
+}
+
+const ALLOWED_PLAN_SUBJECTS = new Set(['chinese', 'math', 'english', 'general']);
+
+function normalizePlanSubject(value, fallback = 'general') {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return fallback;
+  return ALLOWED_PLAN_SUBJECTS.has(normalized) ? normalized : fallback;
 }
 
 function normalizeHomeworkGroupToken(value) {
@@ -385,8 +393,8 @@ async function hydrateSubmissionsWithImages(submissions = []) {
 
 function buildRewardFromScore(score) {
   if (!Number.isInteger(score)) return null;
-  if (score >= 100) return { points: 10, reason: '作业 AI 批改满分奖励' };
-  if (score >= 90) return { points: 5, reason: '作业 AI 批改高分奖励' };
+  if (score >= 100) return { points: 10, reason: '浣滀笟 AI 鎵规敼婊″垎濂栧姳' };
+  if (score >= 90) return { points: 5, reason: '浣滀笟 AI 鎵规敼楂樺垎濂栧姳' };
   return null;
 }
 
@@ -400,7 +408,7 @@ function normalizeWrongQuestion(subject, item = {}, fallbackIndex = 0) {
     answer: item.correct_answer || '',
     wrong_answer: item.student_answer || '',
     error_type: errorType,
-    analysis: `【AI批改待家长确认】${item.analysis || '识别到该题可能有误'}`,
+    analysis: `AI批改待家长确认。${item.analysis || '识别到该题可能有误'}`,
     difficulty,
     knowledge_point: item.knowledge_point || ''
   };
@@ -454,7 +462,7 @@ function formatPendingConfirmationRow(row) {
     analysis_result: analysisResult,
     raw_ai_result: safeJsonParse(row.raw_ai_result, null),
     title: recognizedSubjects.length
-      ? recognizedSubjects.map(item => `${item.subject_label}${item.items.length ? ` ${item.items.length} 项` : ''}`).join(' / ')
+      ? recognizedSubjects.map(item => `${item.subject_label}${item.items.length ? ` · ${item.items.length} 项` : ''}`).join(' / ')
       : '待确认作业图片',
     reason: recognizedSubjects.length ? '识别出了作业内容，等待家长确认并入今日作业清单' : 'AI 识别后等待家长确认',
     recognized_subjects: recognizedSubjects,
@@ -472,9 +480,19 @@ function formatAssignmentBookRow(row, linkedPlans = []) {
         items: Array.isArray(item?.items)
           ? item.items
               .filter(Boolean)
-              .map(value => String(value).trim())
-              .filter(Boolean)
-          : []
+              .map(value => {
+                if (typeof value === 'string') {
+                  const text = String(value).trim();
+                  return text ? { title: text, content: '', assignment_type: 'written' } : null;
+                }
+                return {
+                  title: String(value?.title || '').trim(),
+                  content: String(value?.content || '').trim(),
+                  assignment_type: String(value?.assignment_type || 'written').trim() || 'written'
+                };
+              })
+              .filter(item => item && (item.title || item.content))
+            : []
       }))
     : [];
 
@@ -495,14 +513,14 @@ function formatAssignmentBookRow(row, linkedPlans = []) {
       title: plan.title || '',
       content: plan.content || '',
       status: plan.status || 'pending'
-    })),
-    recognized_subjects: recognizedSubjects,
-    status_label: linkedPlans.length ? '已入今日作业' : '待确认',
-    title: recognizedSubjects.length
-      ? recognizedSubjects.map(item => `${item.subject_label}${item.items.length ? ` ${item.items.length} 项` : ''}`).join(' / ')
-      : '今日作业图片'
-  };
-}
+      })),
+      recognized_subjects: recognizedSubjects,
+      status_label: linkedPlans.length ? '已入今日作业' : '待确认',
+      title: recognizedSubjects.length
+        ? recognizedSubjects.map(item => `${item.subject_label}${item.items.length ? ` · ${item.items.length} 项` : ''}`).join(' / ')
+        : '今日作业图片'
+    };
+  }
 
 function buildAssignmentBookCollections(rows = [], plans = []) {
   const assignmentRows = Array.isArray(rows) ? rows : [];
@@ -947,10 +965,10 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
   const { user_id, image_urls = [], note, date } = req.body || {};
   const userId = parsePositiveInt(user_id);
   if (!userId) {
-    return res.status(400).json({ success: false, error: 'user_id 无效' });
+    return res.status(400).json({ success: false, error: 'user_id 鏃犳晥' });
   }
   if (!Array.isArray(image_urls) || image_urls.length === 0) {
-    return res.status(400).json({ success: false, error: 'image_urls 不能为空' });
+    return res.status(400).json({ success: false, error: 'image_urls 涓嶈兘涓虹┖' });
   }
 
   const targetUser = await get("SELECT id, username, nickname FROM users WHERE id = ? AND role = 'student'", [userId]);
@@ -978,7 +996,7 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
           JSON.stringify(image_urls),
           JSON.stringify(ai.raw),
           JSON.stringify(normalizedAnalysisResult),
-          isRealAiMode ? 'AI 已完成作业本识别，请家长确认今日作业清单' : '当前未配置真实模型，已使用 mock 识别结果，请家长确认今日作业清单'
+          isRealAiMode ? 'AI 宸插畬鎴愪綔涓氭湰璇嗗埆锛岃瀹堕暱纭浠婃棩浣滀笟娓呭崟' : '褰撳墠鏈厤缃湡瀹炴ā鍨嬶紝宸蹭娇鐢?mock 璇嗗埆缁撴灉锛岃瀹堕暱纭浠婃棩浣滀笟娓呭崟'
         ]
       );
       return result.lastID;
@@ -993,7 +1011,7 @@ router.post('/assignment-book/analyze', authMiddleware, async (req, res) => {
         student: targetUser,
         analysis_mode: ai.mode,
         analysis_result: normalizedAnalysisResult,
-        message: isRealAiMode ? 'AI 识别完成，请确认今日作业清单' : '当前使用 mock 识别结果，请确认今日作业清单'
+        message: isRealAiMode ? 'AI 璇嗗埆瀹屾垚锛岃纭浠婃棩浣滀笟娓呭崟' : '褰撳墠浣跨敤 mock 璇嗗埆缁撴灉锛岃纭浠婃棩浣滀笟娓呭崟'
       }
     });
   } catch (error) {
@@ -1011,10 +1029,10 @@ router.post('/assignment-book/confirm', authMiddleware, async (req, res) => {
   const targetDate = date || new Date().toISOString().split('T')[0];
 
   if (!submissionId || !userId) {
-    return res.status(400).json({ success: false, error: 'submission_id 或 user_id 无效' });
+    return res.status(400).json({ success: false, error: 'submission_id 鎴?user_id 鏃犳晥' });
   }
   if (!Array.isArray(subjects) || subjects.length === 0) {
-    return res.status(400).json({ success: false, error: 'subjects 不能为空' });
+    return res.status(400).json({ success: false, error: 'subjects 涓嶈兘涓虹┖' });
   }
 
   try {
@@ -1076,11 +1094,11 @@ router.post('/assignment-book/confirm', authMiddleware, async (req, res) => {
       data: {
         count: result.length,
         plans: result,
-        message: '今日作业清单已确认'
+          message: '今日作业清单已确认',
       }
     });
   } catch (error) {
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '确认失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '纭澶辫触' });
   }
 });
 
@@ -1120,7 +1138,116 @@ router.get('/plans', authMiddleware, async (req, res) => {
       }
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: '获取今日作业清单失败' });
+    res.status(500).json({ success: false, error: '鑾峰彇浠婃棩浣滀笟娓呭崟澶辫触' });
+  }
+});
+
+router.post('/plans', authMiddleware, async (req, res) => {
+  if (!ensureParent(req, res)) return;
+
+  const userId = parsePositiveInt(req.body?.user_id);
+  const targetDate = normalizeViewDate(req.body?.date);
+  const singleSubject = typeof req.body?.subject === 'string' ? req.body.subject : '';
+  const singleTitle = typeof req.body?.title === 'string' ? req.body.title : '';
+  const singleContent = typeof req.body?.content === 'string' ? req.body.content : '';
+  const singleAssignmentType = typeof req.body?.assignment_type === 'string' ? req.body.assignment_type : 'written';
+
+  const subjectGroups = Array.isArray(req.body?.subjects) && req.body.subjects.length
+    ? req.body.subjects
+    : [{
+        subject: singleSubject,
+        items: [{
+          title: singleTitle,
+          content: singleContent,
+          assignment_type: singleAssignmentType
+        }]
+      }];
+
+  const normalizedSubjects = subjectGroups
+    .map(subjectGroup => ({
+      subject: normalizePlanSubject(subjectGroup?.subject, 'general'),
+      items: (Array.isArray(subjectGroup?.items) ? subjectGroup.items : [])
+        .map(item => ({
+          title: String(item?.title || '').trim(),
+          content: String(item?.content || '').trim(),
+          assignment_type: String(item?.assignment_type || 'written').trim() || 'written'
+        }))
+        .filter(item => item.title || item.content)
+    }))
+    .filter(subjectGroup => subjectGroup.items.length);
+
+  if (!userId) {
+    return res.status(400).json({ success: false, error: '用户无效' });
+  }
+
+  if (!normalizedSubjects.length) {
+    return res.status(400).json({ success: false, error: '请至少添加一条作业' });
+  }
+
+  try {
+    const result = await transaction(async ({ get, all, run }) => {
+      const student = await get(
+        "SELECT id FROM users WHERE id = ? AND role = 'student'",
+        [userId]
+      );
+      if (!student) {
+        const error = new Error('学生账号不存在');
+        error.status = 404;
+        throw error;
+      }
+
+      const createdIds = [];
+      for (const subjectGroup of normalizedSubjects) {
+        for (const item of subjectGroup.items) {
+          const groupKey = buildPlanGroupKey({
+            date: targetDate,
+            subject: subjectGroup.subject,
+            title: item.title,
+            content: item.content
+          });
+          const insert = await run(
+            `INSERT INTO daily_assignment_plans (
+               user_id, date, source_submission_id, subject, title, content,
+               assignment_type, status, group_key, sync_key, completion_mode, updated_at
+             )
+             VALUES (?, ?, NULL, ?, ?, ?, ?, 'confirmed', ?, ?, 'confirmed', CURRENT_TIMESTAMP)`,
+            [
+              userId,
+              targetDate,
+              subjectGroup.subject,
+              item.title,
+              item.content,
+              item.assignment_type,
+              groupKey,
+              randomUUID()
+            ]
+          );
+          createdIds.push(insert.lastID);
+        }
+      }
+
+      return all(
+        `SELECT *
+         FROM daily_assignment_plans
+         WHERE id IN (${createdIds.map(() => '?').join(',')})
+         ORDER BY subject, id`,
+        createdIds
+      );
+    });
+
+    await syncHomeworkDayToMirrorUsersSafely(userId, targetDate);
+
+    res.json({
+      success: true,
+      data: {
+        count: result.length,
+        plans: result,
+        message: '作业已添加'
+      }
+    });
+  } catch (error) {
+    console.error('create homework plan failed:', error);
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '添加作业失败' });
   }
 });
 
@@ -1132,9 +1259,14 @@ router.patch('/plans/:planId', authMiddleware, async (req, res) => {
   const content = typeof req.body?.content === 'string' ? req.body.content.trim() : null;
   const status = typeof req.body?.status === 'string' ? req.body.status.trim() : null;
   const note = typeof req.body?.note === 'string' ? req.body.note.trim() : null;
+  const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : null;
 
   if (!planId) {
-    return res.status(400).json({ success: false, error: 'planId 无效' });
+    return res.status(400).json({ success: false, error: 'planId 鏃犳晥' });
+  }
+
+  if (subject !== null && !normalizePlanSubject(subject, null)) {
+    return res.status(400).json({ success: false, error: '学科无效' });
   }
 
   try {
@@ -1153,10 +1285,11 @@ router.patch('/plans/:planId', authMiddleware, async (req, res) => {
       targetDate = plan.date;
       const updatedTitle = title || plan.title || '';
       const updatedContent = content !== null ? content : (plan.content || '');
+      const updatedSubject = subject !== null ? normalizePlanSubject(subject, plan.subject || 'general') : (plan.subject || 'general');
       const updatedStatus = ['pending', 'confirmed', 'completed'].includes(status) ? status : plan.status || 'pending';
       const nextGroupKey = buildPlanGroupKey({
         date: plan.date,
-        subject: plan.subject,
+        subject: updatedSubject,
         title: updatedTitle,
         content: updatedContent
       });
@@ -1170,11 +1303,11 @@ router.patch('/plans/:planId', authMiddleware, async (req, res) => {
       for (const targetId of targetIds) {
         await run(
           `UPDATE daily_assignment_plans
-           SET title = ?, content = ?, status = ?, group_key = ?, completion_mode = CASE WHEN ? = 'completed' AND completion_mode = 'manual' THEN 'manual' ELSE completion_mode END,
+           SET subject = ?, title = ?, content = ?, status = ?, group_key = ?, completion_mode = CASE WHEN ? = 'completed' AND completion_mode = 'manual' THEN 'manual' ELSE completion_mode END,
                manual_completed_note = CASE WHEN ? = 'completed' THEN COALESCE(?, manual_completed_note) ELSE manual_completed_note END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
-          [updatedTitle, updatedContent, updatedStatus, nextGroupKey, updatedStatus, updatedStatus, note, targetId]
+          [updatedSubject, updatedTitle, updatedContent, updatedStatus, nextGroupKey, updatedStatus, updatedStatus, note, targetId]
         );
 
         if (updatedStatus === 'completed') {
@@ -1212,7 +1345,83 @@ router.patch('/plans/:planId', authMiddleware, async (req, res) => {
     });
   } catch (error) {
     console.error('update homework plan failed:', error);
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '更新作业失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鏇存柊浣滀笟澶辫触' });
+  }
+});
+
+router.delete('/plans/:planId', authMiddleware, async (req, res) => {
+  if (!ensureParent(req, res)) return;
+
+  const planId = parsePositiveInt(req.params.planId);
+  if (!planId) {
+    return res.status(400).json({ success: false, error: 'planId 无效' });
+  }
+
+  try {
+    let sourceUserId = null;
+    let targetDate = null;
+    let deletedCount = 0;
+    await transaction(async ({ get, all, run }) => {
+      const plan = await get('SELECT * FROM daily_assignment_plans WHERE id = ?', [planId]);
+      if (!plan) {
+        const error = new Error('作业计划不存在');
+        error.status = 404;
+        throw error;
+      }
+
+      const groupKey = plan.group_key || buildPlanGroupKey(plan);
+      sourceUserId = plan.user_id;
+      targetDate = plan.date;
+
+      const targets = await all(
+        `SELECT id
+         FROM daily_assignment_plans
+         WHERE user_id = ? AND date = ? AND group_key = ?`,
+        [plan.user_id, plan.date, groupKey]
+      );
+      const targetIds = targets.length ? targets.map(row => row.id) : [plan.id];
+      const placeholders = targetIds.map(() => '?').join(',');
+
+      const linkedSubmission = await get(
+        `SELECT hs.id
+         FROM homework_submissions hs
+         LEFT JOIN homework_submission_images hsi ON hsi.submission_id = hs.id
+         WHERE hs.user_id = ?
+           AND hs.submission_type = 'written_homework'
+           AND (
+             hs.plan_id IN (${placeholders})
+             OR hsi.plan_id IN (${placeholders})
+           )
+         LIMIT 1`,
+        [plan.user_id, ...targetIds, ...targetIds]
+      );
+
+      if (linkedSubmission) {
+        const error = new Error('这项作业已有完成记录，请先删除相关完成作业图片');
+        error.status = 409;
+        throw error;
+      }
+
+      const result = await run(
+        `DELETE FROM daily_assignment_plans
+         WHERE id IN (${placeholders})`,
+        targetIds
+      );
+      deletedCount = result.changes || targetIds.length;
+    });
+
+    await syncHomeworkDayToMirrorUsersSafely(sourceUserId, targetDate);
+
+    res.json({
+      success: true,
+      data: {
+        count: deletedCount,
+        message: '作业已删除'
+      }
+    });
+  } catch (error) {
+    console.error('delete homework plan failed:', error);
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '删除作业失败' });
   }
 });
 
@@ -1223,7 +1432,7 @@ router.post('/plans/:planId/complete', authMiddleware, async (req, res) => {
   const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
 
   if (!planId) {
-    return res.status(400).json({ success: false, error: 'planId 无效' });
+    return res.status(400).json({ success: false, error: 'planId 鏃犳晥' });
   }
 
   try {
@@ -1283,7 +1492,7 @@ router.post('/plans/:planId/complete', authMiddleware, async (req, res) => {
     });
   } catch (error) {
     console.error('manual complete homework plan failed:', error);
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '标记完成失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鏍囪瀹屾垚澶辫触' });
   }
 });
 
@@ -1292,7 +1501,7 @@ router.get('/management', authMiddleware, async (req, res) => {
 
   const requestedUserId = parsePositiveInt(req.query.user_id);
   if (!requestedUserId) {
-    return res.status(400).json({ success: false, error: 'user_id 无效' });
+    return res.status(400).json({ success: false, error: 'user_id 鏃犳晥' });
   }
 
   const targetDate = normalizeViewDate(req.query.date);
@@ -1389,7 +1598,7 @@ router.get('/management', authMiddleware, async (req, res) => {
       next_review_date: item.next_review_date,
       created_at: item.created_at,
       source_type: 'uploaded_homework',
-      source_label: '来自上传作业',
+      source_label: '鏉ヨ嚜涓婁紶浣滀笟',
       source_submissions: wrongQuestionIdMap.get(item.id) || []
     }));
 
@@ -1416,19 +1625,19 @@ router.get('/management', authMiddleware, async (req, res) => {
     });
   } catch (error) {
     console.error('get homework ai management failed:', error);
-    res.status(500).json({ success: false, error: '获取作业管理数据失败' });
+    res.status(500).json({ success: false, error: '鑾峰彇浣滀笟绠＄悊鏁版嵁澶辫触' });
   }
 });
 
 router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
   const planId = parsePositiveInt(req.params.planId);
-  const { image_urls = [], note } = req.body || {};
+  const { image_urls = [], note, submitted_date } = req.body || {};
 
   if (!planId) {
-    return res.status(400).json({ success: false, error: 'planId 无效' });
+    return res.status(400).json({ success: false, error: 'planId 鏃犳晥' });
   }
   if (!Array.isArray(image_urls) || image_urls.length === 0) {
-    return res.status(400).json({ success: false, error: 'image_urls 不能为空' });
+    return res.status(400).json({ success: false, error: 'image_urls 涓嶈兘涓虹┖' });
   }
 
   try {
@@ -1443,14 +1652,17 @@ router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
       }
 
       if (req.user.role === 'student' && plan.user_id !== req.user.id) {
-        const error = new Error('权限不足');
+        const error = new Error('鏉冮檺涓嶈冻');
         error.status = 403;
         throw error;
       }
 
       const groupKey = plan.group_key || buildPlanGroupKey(plan);
+      const submissionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(submitted_date || '').trim())
+        ? String(submitted_date).trim()
+        : new Date().toISOString().split('T')[0];
       sourceUserId = plan.user_id;
-      targetDate = plan.date;
+      targetDate = submissionDate;
       const insert = await run(
         `INSERT INTO homework_submissions (homework_id, user_id, plan_id, subject, submission_type, image_urls, raw_ai_result, parsed_result, completion_status, grading_status, feedback, updated_at)
          VALUES (NULL, ?, ?, ?, 'written_homework', ?, ?, ?, 'completed', 'pending', ?, CURRENT_TIMESTAMP)`,
@@ -1460,8 +1672,8 @@ router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
           plan.subject,
           JSON.stringify(image_urls),
           JSON.stringify({ provider: 'mock-vision', mode: 'written-homework-submit', note: note || null }),
-          JSON.stringify({ completion_status: 'completed', matched_plan_id: plan.id, confidence: 0.82, date: plan.date }),
-          '系统判断作业图片已覆盖当前作业要求'
+          JSON.stringify({ completion_status: 'completed', matched_plan_id: plan.id, confidence: 0.82, date: submissionDate }),
+          '系统判断作业图片已覆盖当前作业要求',
         ]
       );
 
@@ -1492,7 +1704,7 @@ router.post('/:planId/submit-images', authMiddleware, async (req, res) => {
     res.json({ success: true, data: result });
   } catch (error) {
     console.error('submit homework images failed:', error);
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '提交失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鎻愪氦澶辫触' });
   }
 });
 
@@ -1503,7 +1715,7 @@ router.post('/submissions/:submissionId/attach-images', authMiddleware, async (r
   const imageIndex = parseNonNegativeInt(req.body?.image_index);
 
   if (!submissionId || !planId) {
-    return res.status(400).json({ success: false, error: 'submissionId 或 plan_id 无效' });
+    return res.status(400).json({ success: false, error: 'submissionId 鎴?plan_id 鏃犳晥' });
   }
 
   const imageIndices = Array.isArray(imageIndicesRaw)
@@ -1522,7 +1734,7 @@ router.post('/submissions/:submissionId/attach-images', authMiddleware, async (r
       }
 
       if (!canAccessStudentData(req, submission.user_id)) {
-        const error = new Error('权限不足');
+        const error = new Error('鏉冮檺涓嶈冻');
         error.status = 403;
         throw error;
       }
@@ -1534,7 +1746,7 @@ router.post('/submissions/:submissionId/attach-images', authMiddleware, async (r
         throw error;
       }
       if (plan.user_id !== submission.user_id) {
-        const error = new Error('作业与提交不属于同一学生');
+        const error = new Error('浣滀笟涓庢彁浜や笉灞炰簬鍚屼竴瀛︾敓');
         error.status = 400;
         throw error;
       }
@@ -1616,7 +1828,7 @@ router.post('/submissions/:submissionId/attach-images', authMiddleware, async (r
     res.json({ success: true, data: result });
   } catch (error) {
     console.error('attach homework submission images failed:', error);
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '关联图片失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鍏宠仈鍥剧墖澶辫触' });
   }
 });
 
@@ -1627,7 +1839,7 @@ router.delete('/submissions/:submissionId/images/:imageIndex', authMiddleware, a
   const imageIndex = parseNonNegativeInt(req.params.imageIndex);
 
   if (!submissionId || imageIndex === null) {
-    return res.status(400).json({ success: false, error: 'submissionId 或 imageIndex 无效' });
+    return res.status(400).json({ success: false, error: 'submissionId 鎴?imageIndex 鏃犳晥' });
   }
 
   try {
@@ -1655,7 +1867,7 @@ router.delete('/submissions/:submissionId/images/:imageIndex', authMiddleware, a
       const fallbackImageUrl = submissionImageUrls[imageIndex] || null;
 
       if (!imageRow && !fallbackImageUrl) {
-        const error = new Error('要删除的图片不存在');
+          const error = new Error('要删除的图片不存在');
         error.status = 404;
         throw error;
       }
@@ -1757,7 +1969,7 @@ router.delete('/submissions/:submissionId/images/:imageIndex', authMiddleware, a
     res.json({ success: true, data: result });
   } catch (error) {
     console.error('delete homework submission image failed:', error);
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '删除图片失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鍒犻櫎鍥剧墖澶辫触' });
   }
 });
 
@@ -1795,14 +2007,14 @@ router.get('/submissions', authMiddleware, async (req, res) => {
     res.json({ success: true, data: { date, count: submissions.length, plans, submissions, groups } });
   } catch (error) {
     console.error('list homework ai submissions failed:', error);
-    res.status(500).json({ success: false, error: '获取提交记录失败' });
+    res.status(500).json({ success: false, error: '鑾峰彇鎻愪氦璁板綍澶辫触' });
   }
 });
 
 router.get('/submissions/:submissionId/report', authMiddleware, async (req, res) => {
   const submissionId = parsePositiveInt(req.params.submissionId);
   if (!submissionId) {
-    return res.status(400).json({ success: false, error: 'submissionId 无效' });
+    return res.status(400).json({ success: false, error: 'submissionId 鏃犳晥' });
   }
 
   try {
@@ -1821,14 +2033,14 @@ router.get('/submissions/:submissionId/report', authMiddleware, async (req, res)
       return res.status(404).json({ success: false, error: '提交记录不存在' });
     }
     if (req.user.role === 'student' && row.user_id !== req.user.id) {
-      return res.status(403).json({ success: false, error: '权限不足' });
+      return res.status(403).json({ success: false, error: '鏉冮檺涓嶈冻' });
     }
 
     const hydrated = await hydrateSubmissionsWithImages([formatSubmissionRow(row)]);
     res.json({ success: true, data: hydrated[0] });
   } catch (error) {
     console.error('get homework ai report failed:', error);
-    res.status(500).json({ success: false, error: '获取提交报告失败' });
+    res.status(500).json({ success: false, error: '鑾峰彇鎻愪氦鎶ュ憡澶辫触' });
   }
 });
 
@@ -1838,7 +2050,7 @@ router.post('/submissions/:submissionId/grade', authMiddleware, async (req, res)
   const submissionId = parsePositiveInt(req.params.submissionId);
   const { note, grant_reward = true } = req.body || {};
   if (!submissionId) {
-    return res.status(400).json({ success: false, error: 'submissionId 无效' });
+    return res.status(400).json({ success: false, error: 'submissionId 鏃犳晥' });
   }
 
   try {
@@ -1890,11 +2102,11 @@ router.post('/submissions/:submissionId/grade', authMiddleware, async (req, res)
             [
               submission.user_id,
               normalized.subject,
-              normalized.question_number ? `${normalized.question_number}｜${normalized.question_text}` : normalized.question_text,
+              normalized.question_number ? `${normalized.question_number}锝?{normalized.question_text}` : normalized.question_text,
               normalized.answer,
               normalized.wrong_answer,
               normalized.error_type,
-              `${normalized.analysis}${normalized.knowledge_point ? `｜知识点：${normalized.knowledge_point}` : ''}`,
+              `${normalized.analysis}${normalized.knowledge_point ? `锝滅煡璇嗙偣锛?{normalized.knowledge_point}` : ''}`,
               normalized.difficulty,
               tomorrow.toISOString().split('T')[0],
               JSON.stringify([
@@ -1967,12 +2179,12 @@ router.post('/submissions/:submissionId/grade', authMiddleware, async (req, res)
         reward_granted_points: data.reward_granted_points,
         reward_snapshot: data.reward_snapshot,
         new_achievements: newAchievements,
-        message: isRealAiMode ? 'AI 批改完成' : '已使用 mock 批改结果生成结构化报告'
+          message: isRealAiMode ? 'AI 批改完成' : '已使用 mock 批改结果生成结构化报告'
       }
     });
   } catch (error) {
     console.error('grade written homework failed:', error);
-    res.status(500).json({ success: false, error: 'AI 批改失败' });
+    res.status(500).json({ success: false, error: 'AI 鎵规敼澶辫触' });
   }
 });
 
@@ -1985,13 +2197,13 @@ router.post('/submissions/:submissionId/review', authMiddleware, async (req, res
   const normalizedScore = score === null || score === '' ? null : parseInt(score, 10);
 
   if (!submissionId) {
-    return res.status(400).json({ success: false, error: 'submissionId 无效' });
+    return res.status(400).json({ success: false, error: 'submissionId 鏃犳晥' });
   }
   if (!normalizedStatus) {
-    return res.status(400).json({ success: false, error: 'grading_status 无效' });
+    return res.status(400).json({ success: false, error: 'grading_status 鏃犳晥' });
   }
   if (normalizedScore !== null && (!Number.isInteger(normalizedScore) || normalizedScore < 0 || normalizedScore > 100)) {
-    return res.status(400).json({ success: false, error: 'score 必须为 0-100 的整数' });
+    return res.status(400).json({ success: false, error: 'score 必须是 0-100 的整数' });
   }
 
   try {
@@ -2033,7 +2245,7 @@ router.post('/submissions/:submissionId/review', authMiddleware, async (req, res
 
     res.json({ success: true, data: { ...data, message: '提交记录已更新' } });
   } catch (error) {
-    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '更新失败' });
+    res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '鏇存柊澶辫触' });
   }
 });
 
