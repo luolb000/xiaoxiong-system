@@ -762,6 +762,11 @@ async function syncHomeworkDayToMirrorUsers(sourceUserId, date) {
       const allSubmissionIdMap = new Map();
 
       for (const submission of assignmentSubmissions) {
+        const parsedResult = safeJsonParse(submission.parsed_result, {}) || {};
+        const mirroredParsedResult = {
+          ...parsedResult,
+          user_id: student.id
+        };
         const insert = await run(
           `INSERT INTO homework_submissions (
              homework_id, user_id, plan_id, subject, submission_type, image_urls,
@@ -775,7 +780,7 @@ async function syncHomeworkDayToMirrorUsers(sourceUserId, date) {
             submission.submission_type,
             submission.image_urls,
             submission.raw_ai_result,
-            submission.parsed_result,
+            JSON.stringify(mirroredParsedResult),
             submission.completion_status || 'pending',
             submission.grading_status || 'pending',
             submission.score ?? null,
@@ -853,6 +858,7 @@ async function syncHomeworkDayToMirrorUsers(sourceUserId, date) {
         const parsedResult = safeJsonParse(submission.parsed_result, {}) || {};
         const remappedParsedResult = {
           ...parsedResult,
+          user_id: student.id,
           matched_plan_id: parsePositiveInt(parsedResult.matched_plan_id)
             ? (planIdMap.get(parsePositiveInt(parsedResult.matched_plan_id)) || null)
             : null,

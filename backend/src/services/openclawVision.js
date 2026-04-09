@@ -3,6 +3,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const OPENCLAW_HOME = process.env.OPENCLAW_HOME || path.join(process.env.HOME || '', '.openclaw');
+const OPENCLAW_NPM_ROOT = process.env.OPENCLAW_NPM_ROOT || path.join(process.env.HOME || '', '.npm-global', 'lib', 'node_modules', 'openclaw');
 const OPENCLAW_AGENT_IDS = ['xiaoxiong-homework', 'main'];
 const OPENCLAW_PROVIDER = 'openai-codex';
 const OPENCLAW_MODEL_CANDIDATES = [
@@ -13,8 +14,11 @@ const OPENCLAW_MODEL_CANDIDATES = [
   'gpt-5.2',
   'gpt-5.1-codex-max'
 ];
-const OPENCLAW_MODEL_AUTH_BUNDLE = '/home/luolb/.npm-global/lib/node_modules/openclaw/dist/plugin-sdk/model-auth-DRChqPX3.js';
-const PI_AI_INDEX = '/home/luolb/.npm-global/lib/node_modules/openclaw/node_modules/@mariozechner/pi-ai/dist/index.js';
+const OPENCLAW_DISCOVERY_MODULE_CANDIDATES = [
+  path.join(OPENCLAW_NPM_ROOT, 'dist', 'agents', 'pi-model-discovery-runtime.js'),
+  path.join(OPENCLAW_NPM_ROOT, 'dist', 'plugin-sdk', 'model-auth-DRChqPX3.js')
+];
+const PI_AI_INDEX = path.join(OPENCLAW_NPM_ROOT, 'node_modules', '@mariozechner', 'pi-ai', 'dist', 'index.js');
 
 const SUBJECT_ENUM = ['chinese', 'math', 'english'];
 const FLOW_TYPE_ENUM = ['today_assignment', 'completed_homework', 'unclear'];
@@ -137,6 +141,15 @@ async function fileExists(filePath) {
   }
 }
 
+async function resolveFirstExistingPath(candidates = []) {
+  for (const candidate of candidates) {
+    if (candidate && await fileExists(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 async function resolveImagePayload(input) {
   const raw = String(input || '').trim();
   if (!raw) return null;
@@ -186,17 +199,30 @@ async function resolveImagePayload(input) {
 async function loadRuntime() {
   if (!runtimePromise) {
     runtimePromise = (async () => {
-      const sdk = await import(pathToFileURL(OPENCLAW_MODEL_AUTH_BUNDLE).href);
+      const discoveryModulePath = await resolveFirstExistingPath(OPENCLAW_DISCOVERY_MODULE_CANDIDATES);
+      if (!discoveryModulePath) {
+        throw new Error(`openclaw_discovery_module_missing:${OPENCLAW_NPM_ROOT}`);
+      }
+      if (!(await fileExists(PI_AI_INDEX))) {
+        throw new Error(`openclaw_pi_ai_missing:${PI_AI_INDEX}`);
+      }
+
+      const sdk = await import(pathToFileURL(discoveryModulePath).href);
       const piAi = await import(pathToFileURL(PI_AI_INDEX).href);
       return {
         complete: piAi.complete,
-        discoverAuthStorage: sdk.Hn,
-        discoverModels: sdk.Un
+        discoverAuthStorage: sdk.discoverAuthStorage || sdk.Hn,
+        discoverModels: sdk.discoverModels || sdk.Un
       };
     })();
   }
 
-  return runtimePromise;
+  try {
+    return await runtimePromise;
+  } catch (error) {
+    runtimePromise = null;
+    throw error;
+  }
 }
 
 async function resolveVisionRuntime() {
